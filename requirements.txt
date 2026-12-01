@@ -1,0 +1,4 @@
+# Minimal runtime. Install the optional stacks with:
+#   pip install -e ".[rag,vlm,dev]"
+pydantic>=2.7
+PyYAML>=6.0

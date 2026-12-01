@@ -1,0 +1,77 @@
+schema_version: 1
+procedure: laparoscopic_gastrectomy
+version: "0.1-taxonomy-only"
+status: taxonomy_only_not_clinically_validated
+source:
+  document_id: gastro28_context_phase_labels
+  description: Phase names copied from Gastro28 annotation taxonomy and CRF phase catalog.
+  expert_reviewed: false
+notes:
+  - These nodes are labels for organizing observations, not a surgical protocol.
+  - No transition order, prerequisite, completion criterion, or robot action is asserted.
+  - Populate clinical workflow fields only from cited, expert-reviewed source material.
+nodes:
+  - id: phase_01
+    title: Duodenum transection
+    objectives: []
+    preconditions: []
+    expected_observations: []
+    candidate_tasks: []
+    completion_conditions: []
+    safety_constraints: []
+    requires_confirmation: true
+  - id: phase_02
+    title: Hepatic artery exposure
+    objectives: []
+    preconditions: []
+    expected_observations: []
+    candidate_tasks: []
+    completion_conditions: []
+    safety_constraints: []
+    requires_confirmation: true
+  - id: phase_03
+    title: Ligament incision
+    objectives: []
+    preconditions: []
+    expected_observations: []
+    candidate_tasks: []
+    completion_conditions: []
+    safety_constraints: []
+    requires_confirmation: true
+  - id: phase_04
+    title: Right gastric division
+    objectives: []
+    preconditions: []
+    expected_observations: []
+    candidate_tasks: []
+    completion_conditions: []
+    safety_constraints: []
+    requires_confirmation: true
+  - id: phase_05
+    title: Hepatic artery dissection
+    objectives: []
+    preconditions: []
+    expected_observations: []
+    candidate_tasks: []
+    completion_conditions: []
+    safety_constraints: []
+    requires_confirmation: true
+  - id: phase_06
+    title: Common hepatic dissection
+    objectives: []
+    preconditions: []
+    expected_observations: []
+    candidate_tasks: []
+    completion_conditions: []
+    safety_constraints: []
+    requires_confirmation: true
+  - id: phase_07
+    title: Coronary vein division
+    objectives: []
+    preconditions: []
+    expected_observations: []
+    candidate_tasks: []
+    completion_conditions: []
+    safety_constraints: []
+    requires_confirmation: true
+transitions: []

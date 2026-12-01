@@ -1,5 +1,102 @@
 # Building a Surgical RAG System for Qwen3-VL-8B-Instruct
 
+## Implementation in this repository
+
+This repository now contains a runnable **shadow-mode EGSI MVP**: a provenance-aware surgical state contract, CRF JSONL reader, SQLite timeline, YAML workflow taxonomy, evidence-separated retrieval, structured decision service, deterministic validator, loopback JSON API, and a Gastro28 sparse-annotation report generator.
+
+The system intentionally has **no robot execution endpoint**. The checked-in workflow is only a taxonomy copied from Gastro28/CRF phase labels: there is no source-reviewed clinical guideline, no clinical prerequisites/completion checks, and no candidate robot tasks. Consequently, the supervisor abstains instead of inventing a next step. CRF Tasks 0–16 are not exposed as gastrectomy workflow actions.
+
+### Run in the `vlm` Conda environment
+
+```bash
+conda activate vlm
+python -m pip install -e .
+
+# Optional: local Qdrant + Qwen embedding model, OpenAI-compatible VLM client,
+# and pytest. The first dense-index/model use may download model weights.
+python -m pip install -e ".[rag,vlm,dev]"
+
+python -m egsi.cli --root . serve --port 8090
+```
+
+The service binds to `127.0.0.1` only:
+
+```bash
+curl http://127.0.0.1:8090/health
+curl http://127.0.0.1:8090/api/workflow
+curl -X POST http://127.0.0.1:8090/api/decision \
+  -H 'Content-Type: application/json' -d '{}'
+```
+
+Useful routes are `GET /api/state`, `GET /api/events`, `GET /api/workflow`,
+`POST /api/state`, `POST /api/decision`, `POST /api/retrieve`, and
+`POST /api/validate`; `POST /api/observe-frame` is the optional VLM frame-only
+path. A frame observation is logged as unreviewed model inference and does not
+automatically modify Unified Surgical State. A decision is logged to the local
+SQLite store; validation can never authorize execution. The optional VLM defaults to
+`http://127.0.0.1:8000/v1` and is only called when explicitly requested with
+`{"use_vlm": true}`. Remote VLM hosts are denied unless
+`EGSI_ALLOW_REMOTE_VLM=1` is explicitly set. Keep surgical data local.
+
+For optional local image observation, start a compatible VLM server separately
+(install a vLLM build compatible with the host's CUDA/PyTorch setup):
+
+```bash
+vllm serve Qwen/Qwen3-VL-8B-Instruct --host 127.0.0.1 --port 8000
+```
+
+Then call `POST /api/observe-frame` with a local JPEG/PNG `image_path`. Returned
+findings remain unreviewed model observations; this route neither updates the
+unified state nor proposes/executes surgical tasks.
+
+### CRF recordings and Gastro28 annotations
+
+CRF recordings use segmented `events.jsonl` files with `type`, `elapsed_s`,
+`timestamp`, and `data`. The adapter reads these files without importing or
+changing CRF modules:
+
+```bash
+python -m egsi.cli --root . import-crf "../CRF/recordings/SESSION_ID" \
+  --case-id S01 --at 120
+```
+
+This imports a snapshot at the requested recording elapsed time into the local
+state/event store. It does not connect to hardware or send commands.
+
+The dataset collector scans every case's `context/*.json` and paired
+`context_frames/<context-stem>/*.jpg` files. It stores no copied images or raw
+action text in the report:
+
+```bash
+python scripts/summarize_gastro28.py \
+  "/run/media/yuxuanzhang/yuxuazha/Datasets/Gastro28" \
+  --output docs/gastro28_annotation_summary.md \
+  --json-output reports/gastro28_manifest.json
+```
+
+The checked-in [Gastro28 annotation summary](docs/gastro28_annotation_summary.md)
+is a descriptive inventory of sparse context clips. It does not treat selected
+annotations as a complete workflow, authoritative guidance, proof of task
+completion, or ground-truth optimal actions. The optional JSON manifest records
+every paired context-frame path without embedding or copying image bytes.
+
+### Knowledge and evaluation
+
+- Add guideline YAML records under `knowledge/guidelines/` with source/version
+  references. The live guideline retriever includes only records whose
+  `source.expert_reviewed` is `true`.
+- Keep recorded demonstrations under the separate experience store; observed
+  actions are not guidelines. Experience retrieval requires an explicit
+  `/api/retrieve` request with `document_type: "experience"`.
+- The default retriever is local lexical BM25 and works without model downloads.
+  Optional dense indexing is available with `python -m egsi.cli --root . index
+  --document-type guideline`; the first run loads the configured embedding model.
+- Benchmark queries are JSONL rows with `query`, `relevant_ids`, and optional
+  `document_type`, `procedure`, and `stage_id`. Run
+  `python scripts/evaluate_retrieval.py queries.jsonl`.
+- Run tests in the requested environment with `conda activate vlm` followed by
+  `python -m pytest`.
+
 For your **CRF Surgical Agentic System**, I recommend building a **hybrid, state-aware RAG system**, rather than a conventional PDF-to-vector-database chatbot.
 
 Your goal is not simply to let Qwen3-VL answer questions about surgical guidelines. You want it to retrieve the right knowledge based on the current surgical situation, reason about the next task, interpret the surgeon's instructions, coordinate robotic assistants, and generate appropriate guidance.

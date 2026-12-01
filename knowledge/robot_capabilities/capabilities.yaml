@@ -1,0 +1,16 @@
+schema_version: 1
+status: interface_registry_only
+notes:
+  - EGSI does not connect to or command CRF hardware.
+  - CRF Tasks 0-16 are not gastrectomy workflow tasks or completion checks.
+  - Scrub Nurse API integration is not available in this prototype.
+actors:
+  flexible_endoscope:
+    available_to_egsi: false
+    skills: []
+  scrub_nurse:
+    available_to_egsi: false
+    skills: []
+  surgeon:
+    available_to_egsi: false
+    skills: []
