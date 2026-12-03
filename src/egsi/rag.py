@@ -1,4 +1,4 @@
-"""Separate guideline and experience retrieval with a lexical-first baseline."""
+"""Separate clinical, case-experience, and dataset-observation retrieval."""
 
 from __future__ import annotations
 
@@ -14,7 +14,8 @@ import yaml
 
 from .models import RetrievedEvidence
 
-DOCUMENT_TYPE = Literal["guideline", "experience"]
+DOCUMENT_TYPE = Literal["guideline", "experience", "dataset_observation"]
+DOCUMENT_TYPES = ("guideline", "experience", "dataset_observation")
 TOKEN_RE = re.compile(r"[a-z0-9]+(?:[-'][a-z0-9]+)*", re.IGNORECASE)
 
 
@@ -94,13 +95,29 @@ def load_documents(knowledge_root: str | Path) -> list[KnowledgeDocument]:
             continue
         source = raw.get("source") if isinstance(raw.get("source"), dict) else {}
         document_type = raw.get("document_type")
-        if document_type not in ("guideline", "experience"):
+        if document_type is not None and document_type not in DOCUMENT_TYPES:
+            continue
+        if document_type is None:
             # Directory determines data kind, not whether it is trusted.
             relative = path.relative_to(root).parts
-            document_type = "experience" if "experience" in relative else "guideline"
+            if "experience" in relative:
+                document_type = "experience"
+            elif "dataset_observations" in relative:
+                document_type = "dataset_observation"
+            else:
+                document_type = "guideline"
         text = _yaml_text(raw).strip()
         if not text:
             continue
+        metadata = raw.get("metadata")
+        metadata = dict(metadata) if isinstance(metadata, dict) else {}
+        metadata.update(
+            {
+                key: raw[key]
+                for key in ("version", "step_id", "anatomy", "tags")
+                if key in raw and key not in metadata
+            }
+        )
         documents.append(
             KnowledgeDocument(
                 id=str(raw["id"]),
@@ -110,11 +127,7 @@ def load_documents(knowledge_root: str | Path) -> list[KnowledgeDocument]:
                 document_type=document_type,
                 stage_id=str(raw["stage_id"]) if raw.get("stage_id") else None,
                 source=source,
-                metadata={
-                    key: raw[key]
-                    for key in ("version", "step_id", "anatomy", "tags")
-                    if key in raw
-                },
+                metadata=metadata,
                 path=str(path),
             )
         )
@@ -202,7 +215,12 @@ class HybridRetriever:
 
     @staticmethod
     def _collection(document_type: DOCUMENT_TYPE) -> str:
-        return f"egsi_{document_type}s"
+        collection_names = {
+            "guideline": "egsi_guidelines",
+            "experience": "egsi_experiences",
+            "dataset_observation": "egsi_dataset_observations",
+        }
+        return collection_names[document_type]
 
     @staticmethod
     def _eligible(
@@ -217,7 +235,17 @@ class HybridRetriever:
             if document.document_type == document_type
             and (document_type != "guideline" or document.source.get("expert_reviewed") is True)
             and (procedure is None or document.procedure == procedure)
-            and (stage_id is None or document.stage_id in (stage_id, None))
+            and (
+                stage_id is None
+                or document.stage_id == stage_id
+                or (
+                    document.stage_id is None
+                    and (
+                        not document.metadata.get("stage_ids")
+                        or stage_id in document.metadata.get("stage_ids", [])
+                    )
+                )
+            )
         ]
 
     def index_dense(
@@ -305,6 +333,7 @@ class HybridRetriever:
         documents = self._eligible(all_documents, document_type, procedure, stage_id)
         lexical = bm25_scores(query, documents)
         lexical_ranks = {index: rank for rank, (index, _) in enumerate(lexical, 1)}
+        lexical_scores = dict(lexical)
         dense_ranks: dict[str, int] = {}
         dense_payloads: dict[str, dict[str, Any]] = {}
 
@@ -338,7 +367,7 @@ class HybridRetriever:
                 1 / (rrf_k + dense_rank) if dense_rank else 0.0
             )
             if not dense:
-                score += lexical[index][1] * 1e-3 if rank else 0.0
+                score += lexical_scores.get(index, 0.0) * 1e-3
             fused.append((document, score))
         fused.sort(key=lambda item: item[1], reverse=True)
         return [document.as_evidence(score) for document, score in fused[:top_k]]

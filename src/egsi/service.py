@@ -72,13 +72,25 @@ class EGSIService:
         )
         return {"decision": jsonable(decision), **details}
 
-    def retrieve(self, query: str, *, document_type: str, top_k: int = 5) -> list[dict]:
-        if document_type not in ("guideline", "experience"):
-            raise ValueError("document_type must be guideline or experience")
+    def retrieve(
+        self,
+        query: str,
+        *,
+        document_type: str,
+        top_k: int = 5,
+        stage_id: str | None = None,
+    ) -> list[dict]:
+        if document_type not in ("guideline", "experience", "dataset_observation"):
+            raise ValueError(
+                "document_type must be guideline, experience, or dataset_observation"
+            )
+        if stage_id is not None and not isinstance(stage_id, str):
+            raise ValueError("stage_id must be a string")
         records = self.retriever.retrieve(
             query,
             document_type=document_type,
             procedure="laparoscopic_gastrectomy",
+            stage_id=stage_id or None,
             top_k=top_k,
         )
         self.store.append(
@@ -86,6 +98,7 @@ class EGSIService:
             {
                 "query": query,
                 "document_type": document_type,
+                "stage_id": stage_id or None,
                 "evidence_ids": [record.evidence_id for record in records],
             },
         )

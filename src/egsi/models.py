@@ -76,7 +76,9 @@ class UnifiedSurgicalState(EGSIModel):
 
 class RetrievedEvidence(EGSIModel):
     evidence_id: str
-    document_type: Literal["guideline", "experience", "capability"]
+    document_type: Literal[
+        "guideline", "experience", "dataset_observation", "capability"
+    ]
     text: str
     source: dict[str, Any] = Field(default_factory=dict)
     score: float = 0.0

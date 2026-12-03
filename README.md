@@ -61,6 +61,9 @@ The summary is a project report; the generated manifest is local/ignored data. N
 
 - Add guideline records under `knowledge/guidelines/` only with traceable sources and appropriate expert review. The live guideline retriever excludes unreviewed content.
 - Keep case demonstrations separate under `knowledge/experience/`; observed behavior is not authoritative guidance. Experience retrieval must be explicitly requested.
+- Gastro28 clip annotations and aggregate summaries are grouped separately under `knowledge/dataset_observations/` and can only be retrieved explicitly as `dataset_observation`; they are not procedural guidance. Rebuild them with `python scripts/build_gastro28_knowledge.py "/path/to/Gastro28"`. Detailed per-clip records are local/git-ignored pending source licensing confirmation.
+- `POST /api/retrieve` accepts an optional `stage_id` for stage-filtered retrieval (for example, `phase_02`); dataset observations remain opt-in via `document_type: "dataset_observation"`.
+- Public source candidates and their validation status are listed in [`knowledge/public_references.md`](knowledge/public_references.md); no public procedural recommendations have been imported yet.
 - `knowledge/workflow_graph.yaml` is **taxonomy only**: it has no validated transitions, prerequisites, completion criteria, or robot actions.
 - Benchmark queries are JSONL records with `query`, `relevant_ids`, and optional `document_type`, `procedure`, and `stage_id`. Evaluate with `python scripts/evaluate_retrieval.py queries.jsonl`.
 - Run tests with `python -m pytest` after installing the `dev` extra.

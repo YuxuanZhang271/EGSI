@@ -1,0 +1,49 @@
+schema_version: 1
+id: gastro28-phase-common-hepatic-dissection
+document_type: dataset_observation
+status: descriptive_observation_pending_source_validation
+title: 'Gastro28 annotation summary: Common hepatic dissection'
+procedure: laparoscopic_gastrectomy
+stage_id: phase_06
+text: |-
+  In the local Gastro28 annotation copy, 198 selected context clips labelled “Common hepatic dissection” across 27 cases. 198 of those clips had non-empty action annotation text. Simple keyword matches in that text included: retract (162), separate/dissect (157), irrigate/absorb (55), clean/remove (51), lift (35). Anatomy-name text matches included: Common hepatic artery (102), Left gastric vein (79), Left gastric artery (40), Pancreas (32), Proper hepatic artery (23). These are sparse annotation co-occurrences, not a complete chronology, validated technique, completion criterion, clinical recommendation, or evidence that an observed action was correct.
+metadata:
+  phase_label: Common hepatic dissection
+  context_clip_count: 198
+  case_count: 27
+  clips_with_action_text: 198
+  action_text_keyword_matches:
+  - label: retract
+    clip_count: 162
+  - label: separate/dissect
+    clip_count: 157
+  - label: irrigate/absorb
+    clip_count: 55
+  - label: clean/remove
+    clip_count: 51
+  - label: lift
+    clip_count: 35
+  anatomy_text_matches:
+  - label: Common hepatic artery
+    clip_count: 102
+  - label: Left gastric vein
+    clip_count: 79
+  - label: Left gastric artery
+    clip_count: 40
+  - label: Pancreas
+    clip_count: 32
+  - label: Proper hepatic artery
+    clip_count: 23
+  aggregation_method: Existing EGSI Gastro28 collector; keyword matching on annotation
+    text
+interpretation_boundary:
+- Gastro28 labels describe selected recorded clips, not a full procedure.
+- Counts are annotation coverage, not prevalence, duration, or recommended order.
+- Text-match themes are not independently verified against video.
+- These records must not be used as clinical guidance or proof of task completion.
+source:
+  dataset_id: Gastro28
+  source_material: context JSON phase and action annotations
+  dataset_release: local copy; release and citation not yet verified
+  expert_reviewed: false
+  source_ref: Gastro28 dataset documentation/citation to be confirmed

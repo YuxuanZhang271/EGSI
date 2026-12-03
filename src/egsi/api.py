@@ -108,10 +108,14 @@ class EGSIRequestHandler(BaseHTTPRequestHandler):
                     raise ValueError("image_path is required")
                 self._send(200, service.observe_frame(body["image_path"]))
             elif path == "/api/retrieve":
+                stage_id = body.get("stage_id")
+                if stage_id is not None and not isinstance(stage_id, str):
+                    raise ValueError("stage_id must be a string")
                 result = service.retrieve(
                     str(body.get("query", "")),
                     document_type=str(body.get("document_type", "guideline")),
                     top_k=int(body.get("top_k", 5)),
+                    stage_id=stage_id,
                 )
                 self._send(200, {"evidence": result})
             elif path == "/api/validate":

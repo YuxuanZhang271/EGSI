@@ -1,0 +1,49 @@
+schema_version: 1
+id: gastro28-phase-duodenum-transection
+document_type: dataset_observation
+status: descriptive_observation_pending_source_validation
+title: 'Gastro28 annotation summary: Duodenum transection'
+procedure: laparoscopic_gastrectomy
+stage_id: phase_01
+text: |-
+  In the local Gastro28 annotation copy, 11 selected context clips labelled “Duodenum transection” across 9 cases. 11 of those clips had non-empty action annotation text. Simple keyword matches in that text included: cut/divide (5), staple (5), clean/remove (4), grasp/hold (2), irrigate/absorb (2). Anatomy-name text matches included: Duodenum (7), Stomach (6), Duodenal stump (3), Pancreas (1), Gallbladder (1). These are sparse annotation co-occurrences, not a complete chronology, validated technique, completion criterion, clinical recommendation, or evidence that an observed action was correct.
+metadata:
+  phase_label: Duodenum transection
+  context_clip_count: 11
+  case_count: 9
+  clips_with_action_text: 11
+  action_text_keyword_matches:
+  - label: cut/divide
+    clip_count: 5
+  - label: staple
+    clip_count: 5
+  - label: clean/remove
+    clip_count: 4
+  - label: grasp/hold
+    clip_count: 2
+  - label: irrigate/absorb
+    clip_count: 2
+  anatomy_text_matches:
+  - label: Duodenum
+    clip_count: 7
+  - label: Stomach
+    clip_count: 6
+  - label: Duodenal stump
+    clip_count: 3
+  - label: Pancreas
+    clip_count: 1
+  - label: Gallbladder
+    clip_count: 1
+  aggregation_method: Existing EGSI Gastro28 collector; keyword matching on annotation
+    text
+interpretation_boundary:
+- Gastro28 labels describe selected recorded clips, not a full procedure.
+- Counts are annotation coverage, not prevalence, duration, or recommended order.
+- Text-match themes are not independently verified against video.
+- These records must not be used as clinical guidance or proof of task completion.
+source:
+  dataset_id: Gastro28
+  source_material: context JSON phase and action annotations
+  dataset_release: local copy; release and citation not yet verified
+  expert_reviewed: false
+  source_ref: Gastro28 dataset documentation/citation to be confirmed

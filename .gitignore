@@ -9,3 +9,4 @@ data/*.sqlite3-*
 data/qdrant/
 data/index_cache/
 reports/gastro28/manifest.json
+knowledge/dataset_observations/gastro28/clips/

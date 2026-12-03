@@ -1,0 +1,49 @@
+schema_version: 1
+id: gastro28-phase-coronary-vein-division
+document_type: dataset_observation
+status: descriptive_observation_pending_source_validation
+title: 'Gastro28 annotation summary: Coronary vein division'
+procedure: laparoscopic_gastrectomy
+stage_id: phase_07
+text: |-
+  In the local Gastro28 annotation copy, 58 selected context clips labelled “Coronary vein division” across 19 cases. 58 of those clips had non-empty action annotation text. Simple keyword matches in that text included: separate/dissect (35), retract (33), clip/hem-o-lok (26), irrigate/absorb (15), cut/divide (9). Anatomy-name text matches included: Left gastric vein (54), Pancreas (12), Left gastric artery (11), Common hepatic artery (11), Stomach (4). These are sparse annotation co-occurrences, not a complete chronology, validated technique, completion criterion, clinical recommendation, or evidence that an observed action was correct.
+metadata:
+  phase_label: Coronary vein division
+  context_clip_count: 58
+  case_count: 19
+  clips_with_action_text: 58
+  action_text_keyword_matches:
+  - label: separate/dissect
+    clip_count: 35
+  - label: retract
+    clip_count: 33
+  - label: clip/hem-o-lok
+    clip_count: 26
+  - label: irrigate/absorb
+    clip_count: 15
+  - label: cut/divide
+    clip_count: 9
+  anatomy_text_matches:
+  - label: Left gastric vein
+    clip_count: 54
+  - label: Pancreas
+    clip_count: 12
+  - label: Left gastric artery
+    clip_count: 11
+  - label: Common hepatic artery
+    clip_count: 11
+  - label: Stomach
+    clip_count: 4
+  aggregation_method: Existing EGSI Gastro28 collector; keyword matching on annotation
+    text
+interpretation_boundary:
+- Gastro28 labels describe selected recorded clips, not a full procedure.
+- Counts are annotation coverage, not prevalence, duration, or recommended order.
+- Text-match themes are not independently verified against video.
+- These records must not be used as clinical guidance or proof of task completion.
+source:
+  dataset_id: Gastro28
+  source_material: context JSON phase and action annotations
+  dataset_release: local copy; release and citation not yet verified
+  expert_reviewed: false
+  source_ref: Gastro28 dataset documentation/citation to be confirmed

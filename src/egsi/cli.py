@@ -32,7 +32,9 @@ def main(argv: list[str] | None = None):
 
     index_parser = commands.add_parser("index", help="build optional local Qdrant index")
     index_parser.add_argument(
-        "--document-type", choices=("guideline", "experience", "both"), default="guideline"
+        "--document-type",
+        choices=("guideline", "experience", "dataset_observation", "both", "all"),
+        default="guideline",
     )
     index_parser.add_argument("--qdrant", type=Path)
 
@@ -96,7 +98,11 @@ def main(argv: list[str] | None = None):
         kinds = (
             ("guideline", "experience")
             if args.document_type == "both"
-            else (args.document_type,)
+            else (
+                ("guideline", "experience", "dataset_observation")
+                if args.document_type == "all"
+                else (args.document_type,)
+            )
         )
         for kind in kinds:
             count = service.retriever.index_dense(kind)

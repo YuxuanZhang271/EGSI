@@ -1,0 +1,49 @@
+schema_version: 1
+id: gastro28-phase-hepatic-artery-dissection
+document_type: dataset_observation
+status: descriptive_observation_pending_source_validation
+title: 'Gastro28 annotation summary: Hepatic artery dissection'
+procedure: laparoscopic_gastrectomy
+stage_id: phase_05
+text: |-
+  In the local Gastro28 annotation copy, 122 selected context clips labelled “Hepatic artery dissection” across 25 cases. 122 of those clips had non-empty action annotation text. Simple keyword matches in that text included: retract (96), separate/dissect (84), irrigate/absorb (38), clip/hem-o-lok (27), cut/divide (26). Anatomy-name text matches included: Proper hepatic artery (73), Common hepatic artery (35), Right gastric artery (34), Right gastric vein (18), Lesser omentum (15). These are sparse annotation co-occurrences, not a complete chronology, validated technique, completion criterion, clinical recommendation, or evidence that an observed action was correct.
+metadata:
+  phase_label: Hepatic artery dissection
+  context_clip_count: 122
+  case_count: 25
+  clips_with_action_text: 122
+  action_text_keyword_matches:
+  - label: retract
+    clip_count: 96
+  - label: separate/dissect
+    clip_count: 84
+  - label: irrigate/absorb
+    clip_count: 38
+  - label: clip/hem-o-lok
+    clip_count: 27
+  - label: cut/divide
+    clip_count: 26
+  anatomy_text_matches:
+  - label: Proper hepatic artery
+    clip_count: 73
+  - label: Common hepatic artery
+    clip_count: 35
+  - label: Right gastric artery
+    clip_count: 34
+  - label: Right gastric vein
+    clip_count: 18
+  - label: Lesser omentum
+    clip_count: 15
+  aggregation_method: Existing EGSI Gastro28 collector; keyword matching on annotation
+    text
+interpretation_boundary:
+- Gastro28 labels describe selected recorded clips, not a full procedure.
+- Counts are annotation coverage, not prevalence, duration, or recommended order.
+- Text-match themes are not independently verified against video.
+- These records must not be used as clinical guidance or proof of task completion.
+source:
+  dataset_id: Gastro28
+  source_material: context JSON phase and action annotations
+  dataset_release: local copy; release and citation not yet verified
+  expert_reviewed: false
+  source_ref: Gastro28 dataset documentation/citation to be confirmed
