@@ -1,3 +1,3 @@
-"""Experience-Grounded Surgical Intelligence research prototype."""
+"""Local, read-only surgical video replay demo."""
 
 __version__ = "0.1.0"

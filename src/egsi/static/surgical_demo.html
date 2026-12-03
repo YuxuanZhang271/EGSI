@@ -1,0 +1,705 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>EGSI · VLM Surgery Progress Demo</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0c0f13;
+      --panel: #151a20;
+      --panel-hi: #1b222a;
+      --line: #2a333c;
+      --text: #e7edf2;
+      --muted: #91a0ad;
+      --teal: #53d6c2;
+      --blue: #79b9ff;
+      --amber: #f0bc63;
+      --red: #ff7b78;
+      --green: #83d6a5;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: radial-gradient(1200px 600px at 15% -10%, #1a2a31 0, transparent 70%), var(--bg);
+      color: var(--text);
+      font: 14px/1.45 Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    }
+    header {
+      position: sticky; top: 0; z-index: 4;
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 14px 22px; background: rgba(12,15,19,.93); border-bottom: 1px solid var(--line);
+      backdrop-filter: blur(12px);
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand-mark {
+      width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center;
+      color: #071210; background: var(--teal); font-weight: 900; letter-spacing: -.08em;
+    }
+    h1 { margin: 0; font-size: 15px; letter-spacing: .01em; }
+    .subtitle { color: var(--muted); font-size: 11px; }
+    .badges { display: flex; align-items: center; gap: 8px; }
+    .badge {
+      border: 1px solid var(--line); background: #11161b; border-radius: 999px;
+      padding: 5px 10px; color: var(--muted); font-size: 11px;
+    }
+    .badge.local { color: var(--teal); border-color: #28665f; }
+    .badge.warn { color: var(--amber); border-color: #765a2c; }
+    main { max-width: 1540px; margin: 0 auto; padding: 18px; }
+    .layout { display: grid; grid-template-columns: minmax(500px, 1.6fr) minmax(360px, 1fr); gap: 16px; }
+    .panel {
+      background: linear-gradient(150deg, rgba(28,36,43,.96), rgba(18,23,29,.97));
+      border: 1px solid var(--line); border-radius: 15px; box-shadow: 0 16px 40px rgba(0,0,0,.18);
+    }
+    .video-panel { padding: 14px; }
+    .toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 9px; margin-bottom: 12px; }
+    .field { display: flex; flex-direction: column; gap: 5px; min-width: 130px; }
+    .field.grow { flex: 1; min-width: 250px; }
+    label, .small-label { color: var(--muted); text-transform: uppercase; letter-spacing: .08em; font-size: 10px; font-weight: 700; }
+    select, input, textarea, button {
+      color: var(--text); background: #10151a; border: 1px solid #35414c; border-radius: 8px;
+      font: inherit; outline: none;
+    }
+    select, input { height: 36px; padding: 0 10px; }
+    textarea { width: 100%; min-height: 77px; resize: vertical; padding: 10px; }
+    button {
+      height: 36px; padding: 0 12px; cursor: pointer; font-weight: 700; white-space: nowrap;
+      transition: border-color .15s, background .15s, transform .15s;
+    }
+    button:hover { border-color: var(--teal); background: #17252a; }
+    button:active { transform: translateY(1px); }
+    button.primary { color: #071512; background: var(--teal); border-color: var(--teal); }
+    button.primary:hover { background: #80e8d8; }
+    button:disabled { opacity: .48; cursor: wait; }
+    .viewer {
+      position: relative; overflow: hidden; border-radius: 10px; background: #050709;
+      border: 1px solid #29313a; min-height: 240px; display: grid; place-items: center;
+    }
+    video { display: block; width: 100%; max-height: 68vh; background: #050709; }
+    #overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+    .video-empty {
+      position: absolute; inset: 0; z-index: 1; display: grid; place-items: center;
+      color: var(--muted); padding: 50px 20px; text-align: center; pointer-events: none;
+    }
+    .media-meta {
+      color: var(--muted); display: flex; justify-content: space-between; gap: 10px;
+      padding: 8px 2px 2px; font: 11px ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .strip { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
+    .chip {
+      border: 1px solid #34424a; border-radius: 999px; padding: 4px 8px;
+      color: #b7c8d1; background: #10171b; font-size: 11px;
+    }
+    .chip.active { border-color: #367e74; color: var(--teal); }
+    .chip.warn { border-color: #755c31; color: var(--amber); }
+    .section-title {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      margin: 2px 0 10px; font-size: 12px; text-transform: uppercase;
+      letter-spacing: .08em; color: #b9c5cd;
+    }
+    .section-title span:last-child { color: var(--muted); font-size: 10px; font-weight: 500; letter-spacing: 0; text-transform: none; }
+    .annotation {
+      margin-top: 12px; padding: 11px 12px; border: 1px solid var(--line); border-radius: 10px;
+      background: rgba(9,13,16,.55);
+    }
+    .annotation-text { color: #c3ced4; font-size: 12px; white-space: pre-wrap; margin-top: 7px; }
+    .kb-note {
+      margin-top: 8px; padding: 8px 9px; border-left: 2px solid #6d8190;
+      color: #aebcc4; background: rgba(15,21,26,.55); font-size: 11px;
+    }
+    .right-column { display: grid; grid-template-rows: auto auto auto; gap: 12px; }
+    .guidance-card { padding: 14px; min-height: 168px; }
+    .card-head { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; }
+    .icon {
+      width: 32px; height: 32px; display: grid; place-items: center; border-radius: 9px;
+      background: #16302f; color: var(--teal); font-size: 16px;
+    }
+    .icon.blue { background: #17283b; color: var(--blue); }
+    .icon.amber { background: #362a19; color: var(--amber); }
+    .card-head h2 { margin: 0; font-size: 14px; }
+    .card-head p { margin: 1px 0 0; color: var(--muted); font-size: 11px; }
+    .candidate {
+      padding: 10px 11px; border-radius: 9px; background: #0e1418; border: 1px solid #29363c;
+      margin: 8px 0;
+    }
+    .candidate strong { display: block; font-size: 13px; }
+    .candidate .rationale { margin-top: 4px; color: #aebcc4; font-size: 12px; }
+    .candidate .evidence { margin-top: 6px; color: #82939d; font-size: 10px; }
+    .target-row { display: flex; align-items: center; gap: 8px; margin-top: 6px; flex-wrap: wrap; }
+    .target-point { color: var(--teal); font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .confidence { font-size: 10px; color: var(--amber); border: 1px solid #594b32; padding: 2px 7px; border-radius: 999px; }
+    .empty { color: #87949d; padding: 10px 0; font-size: 12px; }
+    .safety {
+      margin-top: 9px; border-left: 2px solid var(--amber); padding: 7px 9px;
+      color: #c1ae89; background: rgba(67,49,21,.18); font-size: 10px;
+    }
+    .asr-tools { display: flex; gap: 8px; margin: 8px 0; }
+    .asr-tools button { height: 31px; font-size: 11px; }
+    .hint-list { margin: 7px 0 0; padding-left: 17px; color: #bdc8ce; font-size: 11px; }
+    .hint-list li { margin: 3px 0; }
+    .question {
+      margin-top: 8px; padding: 8px 10px; border-left: 2px solid var(--blue);
+      background: rgba(31,59,86,.23); color: #bed4e8; font-size: 12px;
+    }
+    .status-line { color: var(--muted); font-size: 11px; min-height: 16px; }
+    .status-line.error { color: var(--red); }
+    .status-line.good { color: var(--green); }
+    .transcript-box { margin-top: 8px; }
+    .footer-note { color: #72808a; text-align: center; font-size: 10px; padding: 16px 6px 6px; }
+    .evidence-list { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+    .evidence-tag { border: 1px solid #2e4445; color: #9dc8c2; border-radius: 6px; padding: 3px 6px; font-size: 10px; }
+    .model-pill { color: var(--muted); font: 10px ui-monospace, SFMono-Regular, Menlo, monospace; }
+    @media (max-width: 980px) {
+      .layout { grid-template-columns: 1fr; }
+      .right-column { grid-template-columns: 1fr; }
+      video { max-height: 60vh; }
+    }
+    @media (max-width: 560px) {
+      header { padding: 10px 12px; }
+      main { padding: 10px; }
+      .badges .badge:not(.local) { display: none; }
+      .toolbar .field.grow { min-width: 100%; }
+      .viewer { min-height: 180px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="brand-mark">E</div>
+      <div>
+        <h1>EGSI · VLM Progress Demo</h1>
+        <div class="subtitle">Video + SCOPE + dataset annotations · no live robot telemetry</div>
+      </div>
+    </div>
+    <div class="badges">
+      <span class="badge local">LOCAL SESSION</span>
+      <span class="badge" id="scopeBadge">SCOPE loading</span>
+      <span class="badge" id="vlmBadge">VLM checking</span>
+      <span class="badge" id="asrBadge">ASR checking</span>
+      <span class="badge warn">NO ROBOT CONTROL</span>
+    </div>
+  </header>
+
+  <main>
+    <div class="layout">
+      <section class="panel video-panel">
+        <div class="toolbar">
+          <div class="field grow">
+            <label for="videoSelect">Local procedure video</label>
+            <select id="videoSelect"></select>
+          </div>
+          <button id="inspectBtn" title="Run CRF semantic segmentation on the current frame">Inspect frame</button>
+          <button class="primary" id="analyzeBtn">Analyze progress</button>
+        </div>
+        <div class="viewer">
+          <video id="video" controls playsinline preload="metadata"></video>
+          <canvas id="overlay"></canvas>
+          <div class="video-empty" id="videoEmpty">Select a local video to begin.</div>
+        </div>
+        <div class="media-meta">
+          <span id="videoMeta">No video selected</span>
+          <span id="clockMeta">00:00.0</span>
+        </div>
+        <div class="strip" id="phaseHistory">
+          <span class="chip">Temporal phase predictions appear here</span>
+        </div>
+        <div class="status-line">Overlay legend: colored polygons = SCOPE masks · gold C# = image-space candidates · teal = VLM-selected candidate</div>
+        <div class="status-line" id="operationStatus"></div>
+        <div class="annotation">
+          <div class="section-title"><span>Nearby Gastro28 annotation</span><span id="annotationRef">No match</span></div>
+          <div class="annotation-text" id="annotationText">Annotations are sparse context notes, not a complete procedure or guideline.</div>
+          <div class="section-title" style="margin-top:12px"><span>Phase-level KB observation</span><span>dataset evidence · unreviewed</span></div>
+          <div id="phaseKnowledge" class="annotation-text">Related aggregate observations appear after temporal phase analysis.</div>
+        </div>
+      </section>
+
+      <aside class="right-column">
+        <section class="panel guidance-card">
+          <div class="card-head">
+            <div class="icon">◎</div>
+            <div>
+              <h2>Flexible endoscope guidance</h2>
+              <p>Candidate image point for human review</p>
+            </div>
+          </div>
+          <div id="flexGuidance" class="empty">Analyze a frame sequence to request a VLM proposal.</div>
+          <div class="safety">The point is in image coordinates only. It is not a motion command or a validated robot target.</div>
+        </section>
+
+        <section class="panel guidance-card">
+          <div class="card-head">
+            <div class="icon blue">＋</div>
+            <div>
+              <h2>Scrub-nurse robot guidance</h2>
+              <p>Possible instrument candidate · not a delivery request</p>
+            </div>
+          </div>
+          <div id="scrubGuidance" class="empty">Suggestions will be tentative and require clinician review.</div>
+          <div class="safety">CRF exposes no Scrub Nurse API here; this panel cannot request or trigger instrument delivery.</div>
+        </section>
+
+        <section class="panel guidance-card">
+          <div class="card-head">
+            <div class="icon amber">✳</div>
+            <div>
+              <h2>ASR + LLM guidance</h2>
+              <p>Context hints, neutral progress feedback, or a clarification question</p>
+            </div>
+          </div>
+          <div class="asr-tools">
+            <button id="transcribeBtn">Transcribe 8s near playhead</button>
+            <span class="model-pill" id="audioStatus">Video audio status unknown</span>
+          </div>
+          <div class="field transcript-box">
+            <label for="transcript">Editable ASR transcript</label>
+            <textarea id="transcript" maxlength="3000" placeholder="Transcribed speech appears here, or type a test utterance."></textarea>
+          </div>
+          <div id="llmGuidance" class="empty">ASR hints and VLM feedback appear after analysis.</div>
+          <div class="safety">Transcript text is context only; the demo does not execute parsed commands or provide clinical instructions.</div>
+        </section>
+      </aside>
+    </div>
+    <div class="footer-note">
+      Research prototype · VLM outputs are unreviewed · temporal labels are model hypotheses · no RTDE/Flex telemetry · all controls are disabled
+    </div>
+  </main>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const video = $("video");
+    const canvas = $("overlay");
+    const ctx = canvas.getContext("2d");
+    let videos = [];
+    let selectedVideo = "";
+    let lastInspection = null;
+    let lastGuidance = null;
+    let lastContextSecond = -1;
+    let transcriptMetadata = {source: "user_supplied"};
+    let autoTranscript = "";
+    let busy = false;
+
+    function esc(value) {
+      return String(value ?? "").replace(/[&<>"']/g, ch => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      }[ch]));
+    }
+    function secondsText(value) {
+      if (!Number.isFinite(Number(value))) return "—";
+      const s = Math.max(0, Number(value));
+      return `${Math.floor(s / 60).toString().padStart(2, "0")}:${(s % 60).toFixed(1).padStart(4, "0")}`;
+    }
+    async function api(url, options = {}) {
+      const response = await fetch(url, options);
+      let payload;
+      try { payload = await response.json(); } catch (_) { payload = {}; }
+      if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
+      return payload;
+    }
+    function setStatus(message, kind = "") {
+      const el = $("operationStatus");
+      el.textContent = message || "";
+      el.className = `status-line ${kind}`;
+    }
+    function setBusy(value, message) {
+      busy = value;
+      $("analyzeBtn").disabled = value;
+      $("inspectBtn").disabled = value;
+      $("transcribeBtn").disabled = value;
+      if (message) setStatus(message, value ? "" : "good");
+    }
+    function getVideoInfo() {
+      const row = videos.find(v => v.id === selectedVideo);
+      return row || {};
+    }
+    function currentVideoTime() {
+      return Number.isFinite(video.currentTime) ? video.currentTime : 0;
+    }
+    function updateClock() {
+      const info = getVideoInfo();
+      const time = currentVideoTime();
+      $("clockMeta").textContent =
+        `clip ${secondsText(time)} · source ${secondsText(time + (info.source_offset_s || 0))}`;
+    }
+    function syncCanvas() {
+      if (!video.videoWidth || !video.videoHeight) return;
+      if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+      }
+      const viewerRect = video.parentElement.getBoundingClientRect();
+      const videoRect = video.getBoundingClientRect();
+      canvas.style.left = `${videoRect.left - viewerRect.left}px`;
+      canvas.style.top = `${videoRect.top - viewerRect.top}px`;
+      canvas.style.width = `${videoRect.width}px`;
+      canvas.style.height = `${videoRect.height}px`;
+      canvas.style.display = "block";
+      drawOverlay();
+    }
+    function colorFor(id) {
+      const hue = (Number(id) * 67 + 29) % 360;
+      return `hsl(${hue} 85% 62%)`;
+    }
+    function drawOverlay() {
+      if (!canvas.width || !canvas.height) return;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      if (!lastInspection) return;
+      for (const detection of lastInspection.detections || []) {
+        const points = detection.polygon || [];
+        const color = colorFor(detection.class_id);
+        if (points.length >= 3) {
+          ctx.beginPath();
+          points.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
+          ctx.closePath();
+          ctx.fillStyle = color.replace("hsl", "hsla").replace(")", " / 0.20)");
+          ctx.strokeStyle = color;
+          ctx.lineWidth = Math.max(2, canvas.width / 600);
+          ctx.fill();
+          ctx.stroke();
+        } else {
+          const [x1, y1, x2, y2] = detection.bounds;
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 2;
+          ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+        }
+        const [x1, y1] = detection.bounds;
+        ctx.font = `${Math.max(12, canvas.width / 85)}px system-ui`;
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = "#10151a";
+        ctx.fillStyle = color;
+        const label = `${detection.label} ${Number(detection.confidence).toFixed(2)}`;
+        ctx.strokeText(label, x1 + 3, Math.max(16, y1 - 4));
+        ctx.fillText(label, x1 + 3, Math.max(16, y1 - 4));
+      }
+      for (const [index, candidate] of (lastInspection.target_candidates || []).entries()) {
+        ctx.beginPath();
+        ctx.arc(candidate.x_px, candidate.y_px, Math.max(5, canvas.width / 180), 0, Math.PI * 2);
+        ctx.fillStyle = candidate.id === lastGuidance?.guidance?.endoscope?.target_candidate_id
+          ? "#53d6c2" : "#f0bc63";
+        ctx.fill();
+        ctx.font = `${Math.max(10, canvas.width / 110)}px system-ui`;
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = "#10151a";
+        ctx.strokeText(`C${index + 1}`, candidate.x_px + 6, candidate.y_px - 5);
+        ctx.fillStyle = "#ffffff";
+        ctx.fillText(`C${index + 1}`, candidate.x_px + 6, candidate.y_px - 5);
+      }
+      const target = lastGuidance?.guidance?.endoscope?.target_point;
+      if (target && Number.isFinite(target.x_px) && Number.isFinite(target.y_px)) {
+        ctx.beginPath();
+        ctx.arc(target.x_px, target.y_px, Math.max(10, canvas.width / 42), 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(83, 214, 194, .20)";
+        ctx.fill();
+        ctx.strokeStyle = "#53d6c2";
+        ctx.lineWidth = Math.max(3, canvas.width / 300);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(target.x_px - 12, target.y_px);
+        ctx.lineTo(target.x_px + 12, target.y_px);
+        ctx.moveTo(target.x_px, target.y_px - 12);
+        ctx.lineTo(target.x_px, target.y_px + 12);
+        ctx.stroke();
+      }
+    }
+    function renderPhaseHistory(history = []) {
+      const root = $("phaseHistory");
+      root.replaceChildren();
+      if (!history.length) {
+        root.innerHTML = '<span class="chip">No temporal phase samples</span>';
+        return;
+      }
+      for (const sample of history.slice(-8)) {
+        const top = sample.top3?.[0];
+        const chip = document.createElement("span");
+        chip.className = "chip active";
+        chip.title = (sample.top3 || []).map(x => `${x.name}: ${(x.prob * 100).toFixed(1)}%`).join("\n");
+        chip.textContent = `${secondsText(sample.time_s)} · ${top?.name || "unknown"} ${top ? (top.prob * 100).toFixed(0) + "%" : ""}`;
+        root.append(chip);
+      }
+    }
+    function renderAnnotation(rows = []) {
+      const root = $("annotationText");
+      const ref = $("annotationRef");
+      if (!rows.length) {
+        ref.textContent = "No nearby annotation";
+        root.textContent = "No nearby Gastro28 context annotation; phase labels and clip notes are sparse.";
+        return;
+      }
+      ref.textContent = rows.map(r => `${r.source_ref} · Δ${r.distance_s}s`).join(" | ");
+      root.textContent = rows.map(row => {
+        const parts = [];
+        if (row.phase_labels?.length) parts.push(`Phase: ${row.phase_labels.join(", ")}`);
+        if (row.action) parts.push(`Action annotation: ${row.action}`);
+        if (row.intent) parts.push(`Stated intent: ${row.intent}`);
+        if (row.tissue_state) parts.push(`Tissue state: ${row.tissue_state}`);
+        if (row.free_text) parts.push(`Note: ${row.free_text}`);
+        return parts.join("\n");
+      }).join("\n\n");
+    }
+    function renderPhaseKnowledge(rows = []) {
+      const root = $("phaseKnowledge");
+      if (!rows.length) {
+        root.textContent = "No matching phase-level dataset observation was retrieved.";
+        return;
+      }
+      root.innerHTML = rows.map(row => `
+        <div class="kb-note">
+          <strong>${esc(row.phase)} · ${row.model_probability == null ? "phase match" : (Number(row.model_probability) * 100).toFixed(1) + "% model probability"}</strong>
+          <div style="margin-top:4px">${esc(row.summary)}</div>
+          <div class="evidence">Source: ${esc(row.source_type)} · ${esc(row.id)} · expert reviewed: ${row.expert_reviewed ? "yes" : "no"}</div>
+        </div>
+      `).join("");
+    }
+    function renderFlex(guidance, error) {
+      const root = $("flexGuidance");
+      if (error || !guidance) {
+        root.innerHTML = `<div class="empty">${esc(error || "VLM unavailable. SCOPE segmentation remains usable.")}</div>`;
+        return;
+      }
+      const item = guidance.endoscope || {};
+      if (!item.target_point) {
+        root.innerHTML = `<div class="candidate"><strong>Target object: ${esc(item.target_object || "none selected")}</strong><div class="rationale">${esc(item.rationale || "No image target suggested; insufficient evidence or no valid instrument masks.")}</div></div>`;
+        return;
+      }
+      const p = item.target_point;
+      root.innerHTML = `
+        <div class="candidate">
+          <strong>Candidate object to track · ${esc(item.target_object || "not selected")}</strong>
+          <div class="rationale">VLM-selected image-space center · ${esc(p.label)}</div>
+          <div class="target-row">
+            <span class="target-point">x=${Number(p.x_px).toFixed(0)} px · y=${Number(p.y_px).toFixed(0)} px</span>
+            <span class="confidence">${item.confidence == null ? "confidence —" : Math.round(item.confidence * 100) + "% confidence"}</span>
+          </div>
+          <div class="rationale">${esc(item.rationale || "")}</div>
+          <div class="evidence">Segmentation basis: ${esc((p.basis_labels || []).join(", "))}</div>
+        </div>`;
+    }
+    function renderScrub(guidance, error) {
+      const root = $("scrubGuidance");
+      if (error || !guidance) {
+        root.innerHTML = `<div class="empty">${esc(error || "VLM unavailable.")}</div>`;
+        return;
+      }
+      const item = guidance.scrub_nurse || {};
+      if (!item.candidate_instrument) {
+        root.innerHTML = `<div class="empty">${esc(item.rationale || "No instrument candidate suggested from the available evidence.")}</div>`;
+        return;
+      }
+      root.innerHTML = `
+        <div class="candidate">
+          <strong>Possible instrument candidate · ${esc(item.candidate_instrument)}</strong>
+          <div class="target-row"><span class="confidence">${item.confidence == null ? "confidence —" : Math.round(item.confidence * 100) + "% confidence"}</span></div>
+          <div class="rationale">${esc(item.rationale || "")}</div>
+          ${(item.alternatives || []).length ? `<div class="evidence">Alternatives: ${item.alternatives.map(esc).join(", ")}</div>` : ""}
+        </div>`;
+    }
+    function renderLLM(guidance, error) {
+      const root = $("llmGuidance");
+      if (error || !guidance) {
+        root.innerHTML = `<div class="empty">${esc(error || "VLM unavailable.")}</div>`;
+        return;
+      }
+      const item = guidance.llm_guidance || {};
+      const hints = item.asr_context_hints || [];
+      root.innerHTML = `
+        ${item.progress_summary ? `<div class="candidate"><strong>Observable progress summary</strong><div class="rationale">${esc(item.progress_summary)}</div></div>` : ""}
+        ${item.asr_context_prompt ? `<div class="candidate"><strong>Context prompt for ASR/LLM</strong><div class="rationale">${esc(item.asr_context_prompt)}</div><button id="copyAsrPrompt" type="button" style="margin-top:8px;height:29px;font-size:11px">Copy prompt</button></div>` : ""}
+        ${hints.length ? `<div class="small-label">ASR context hints</div><ul class="hint-list">${hints.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
+        ${item.doctor_feedback ? `<div class="candidate"><strong>Neutral feedback</strong><div class="rationale">${esc(item.doctor_feedback)}</div></div>` : ""}
+        ${item.clarification_question ? `<div class="question">Possible clarification: ${esc(item.clarification_question)}</div>` : ""}
+        ${!item.progress_summary && !item.asr_context_prompt && !hints.length && !item.doctor_feedback && !item.clarification_question ? '<div class="empty">No grounded LLM suggestion for this moment.</div>' : ""}
+      `;
+      const copyButton = $("copyAsrPrompt");
+      if (copyButton) {
+        copyButton.addEventListener("click", async () => {
+          await navigator.clipboard.writeText(item.asr_context_prompt);
+          copyButton.textContent = "Copied";
+        });
+      }
+    }
+    function showAnalysis(data) {
+      lastGuidance = data;
+      lastInspection = data.visual;
+      syncCanvas();
+      renderPhaseHistory(data.phase_history || []);
+      renderAnnotation(data.annotations || []);
+      renderPhaseKnowledge(data.dataset_phase_observations || []);
+      const error = data.vlm_error;
+      renderFlex(data.guidance, error);
+      renderScrub(data.guidance, error);
+      renderLLM(data.guidance, error);
+      $("clockMeta").textContent =
+        `clip ${secondsText(data.video?.time_s)} · source ${secondsText(data.video?.source_time_s)}`;
+    }
+    async function loadHealth() {
+      try {
+        const health = await api("/api/health");
+        $("scopeBadge").textContent = health.scope?.loaded ? "SCOPE ready" : "SCOPE lazy";
+        $("scopeBadge").className = `badge ${health.scope?.loaded ? "local" : ""}`;
+        $("vlmBadge").textContent = health.vlm?.ready ? `VLM ready · ${health.vlm.model}` : "VLM warming/offline";
+        $("vlmBadge").className = `badge ${health.vlm?.ready ? "local" : "warn"}`;
+        if (health.vlm?.message) $("vlmBadge").title = health.vlm.message;
+        $("asrBadge").textContent = health.asr_available ? "ASR assets present" : "ASR unavailable";
+        $("asrBadge").className = `badge ${health.asr_available ? "local" : "warn"}`;
+      } catch (error) {
+        $("scopeBadge").textContent = "Backend unavailable";
+        $("vlmBadge").textContent = error.message;
+      }
+    }
+    async function loadVideos() {
+      const data = await api("/api/videos");
+      videos = data.videos || [];
+      const select = $("videoSelect");
+      select.replaceChildren();
+      for (const group of ["extract", "source"]) {
+        const groupRows = videos.filter(v => v.group === group);
+        if (!groupRows.length) continue;
+        const optgroup = document.createElement("optgroup");
+        optgroup.label = group === "extract" ? "Short excerpts (audio may be absent)" : "Full source videos";
+        for (const row of groupRows) {
+          const option = document.createElement("option");
+          option.value = row.id;
+          option.textContent = `${row.name} · ${row.size_bytes > 1e9 ? (row.size_bytes / 1e9).toFixed(1) + " GB" : (row.size_bytes / 1e6).toFixed(0) + " MB"}`;
+          optgroup.append(option);
+        }
+        select.append(optgroup);
+      }
+      const preferred = videos.find(v => v.id.endsWith("S08_start10_dur30s.mp4")) || videos.find(v => v.group === "extract") || videos[0];
+      if (!preferred) throw new Error("No local MP4 files were found.");
+      select.value = preferred.id;
+      await chooseVideo(preferred.id);
+    }
+    async function chooseVideo(id) {
+      selectedVideo = id;
+      lastInspection = lastGuidance = null;
+      renderPhaseKnowledge([]);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      $("videoEmpty").style.display = "none";
+      video.src = `/api/video?id=${encodeURIComponent(id)}`;
+      video.load();
+      const info = await api(`/api/info?id=${encodeURIComponent(id)}`);
+      $("videoMeta").textContent = `${info.width}×${info.height} · ${Number(info.fps).toFixed(1)} fps · ${secondsText(info.duration_s)} · audio ${info.has_audio == null ? "unknown" : info.has_audio ? "yes" : "no"}`;
+      $("audioStatus").textContent = info.has_audio ? "audio available" : info.has_audio === false ? "no audio in this clip" : "audio unknown";
+      updateClock();
+      if (info.has_audio === false) $("audioStatus").title = "Try the full source video for ASR.";
+      await updateContext();
+    }
+    async function updateContext() {
+      if (!selectedVideo) return;
+      const now = Math.floor(currentVideoTime());
+      if (now === lastContextSecond) return;
+      lastContextSecond = now;
+      try {
+        const data = await api(`/api/context?id=${encodeURIComponent(selectedVideo)}&time_s=${currentVideoTime()}`);
+        renderAnnotation(data.annotations || []);
+      } catch (_) {}
+    }
+    async function inspectFrame() {
+      if (busy || !selectedVideo) return;
+      setBusy(true, "Running CRF semantic segmentation on the selected frame…");
+      try {
+        const data = await api(`/api/inspect?id=${encodeURIComponent(selectedVideo)}&time_s=${currentVideoTime()}`);
+        lastInspection = data;
+        lastGuidance = null;
+        renderPhaseHistory([]);
+        renderPhaseKnowledge([]);
+        renderFlex(null, "Segmentation candidates are shown in the overlay. Run analysis for VLM guidance.");
+        renderScrub(null, "VLM suggestions have not been requested.");
+        renderLLM(null, "No VLM analysis for this frame.");
+        syncCanvas();
+        renderAnnotation(data.annotations || []);
+        setStatus(`Segmented ${data.detections.length} instances · ${data.target_candidates.length} image-point candidates`, "good");
+      } catch (error) {
+        setStatus(error.message, "error");
+      } finally {
+        setBusy(false);
+      }
+    }
+    async function analyze() {
+      if (busy || !selectedVideo) return;
+      setBusy(true, "Sampling recent frames, segmentation, temporal phase, and annotations…");
+      try {
+        const data = await api("/api/guidance", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({
+            video_id: selectedVideo,
+            time_s: currentVideoTime(),
+            transcript: $("transcript").value,
+            transcript_metadata: transcriptMetadata
+          })
+        });
+        showAnalysis(data);
+        if (data.vlm_error) setStatus(`Local vision evidence ready; VLM unavailable: ${data.vlm_error}`, "error");
+        else setStatus("Analysis complete · all guidance is unreviewed and non-executable", "good");
+      } catch (error) {
+        setStatus(error.message, "error");
+      } finally {
+        setBusy(false);
+      }
+    }
+    async function transcribe() {
+      if (busy || !selectedVideo) return;
+      const start = Math.max(0, currentVideoTime() - 8);
+      setBusy(true, `Transcribing local audio around ${secondsText(currentVideoTime())}…`);
+      try {
+        const contextPrompt = lastGuidance?.guidance?.llm_guidance?.asr_context_prompt || "";
+        const data = await api("/api/transcribe", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({
+            video_id: selectedVideo,
+            time_s: start,
+            duration_s: 8,
+            context_prompt: contextPrompt
+          })
+        });
+        if (data.transcript) {
+          $("transcript").value = data.transcript;
+          autoTranscript = data.transcript;
+          transcriptMetadata = {
+            source: data.source || "CRF StreamingASR",
+            start_s: data.start_s,
+            duration_s: data.duration_s,
+            context_prompt_used: Boolean(data.context_prompt)
+          };
+          $("audioStatus").textContent = `${data.is_final === false ? "partial" : "transcribed"} ${data.context_prompt ? "with context" : "neutral"} · ${secondsText(data.start_s)} + ${data.duration_s}s`;
+          setStatus("Local CRF ASR complete; edit the transcript before requesting VLM guidance if needed.", "good");
+        } else {
+          $("audioStatus").textContent = "no speech recognized";
+          setStatus("ASR returned no final transcript for this audio window.", "warn");
+        }
+      } catch (error) {
+        $("audioStatus").textContent = "ASR unavailable";
+        setStatus(error.message, "error");
+      } finally {
+        setBusy(false);
+      }
+    }
+    $("videoSelect").addEventListener("change", event => chooseVideo(event.target.value).catch(e => setStatus(e.message, "error")));
+    $("inspectBtn").addEventListener("click", inspectFrame);
+    $("analyzeBtn").addEventListener("click", analyze);
+    $("transcribeBtn").addEventListener("click", transcribe);
+    $("transcript").addEventListener("input", () => {
+      if ($("transcript").value !== autoTranscript) transcriptMetadata = {source: "user_supplied"};
+    });
+    video.addEventListener("loadedmetadata", () => {
+      $("videoEmpty").style.display = "none";
+      syncCanvas();
+    });
+    video.addEventListener("error", () => {
+      $("videoEmpty").textContent = "Could not load this local MP4.";
+      $("videoEmpty").style.display = "grid";
+    });
+    video.addEventListener("seeked", () => { updateContext(); });
+    video.addEventListener("timeupdate", () => {
+      updateClock();
+      updateContext();
+    });
+    window.addEventListener("resize", syncCanvas);
+    loadVideos().then(loadHealth).catch(error => setStatus(error.message, "error"));
+    setInterval(loadHealth, 7000);
+  </script>
+</body>
+</html>
