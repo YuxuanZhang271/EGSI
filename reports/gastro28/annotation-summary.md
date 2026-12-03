@@ -925,6 +925,5 @@ Each timestamp is `clip.center` in the source video's seconds when available. Ph
 ## Re-run
 
 ```bash
-conda activate vlm
-python scripts/summarize_gastro28.py "/run/media/yuxuanzhang/yuxuazha/Datasets/Gastro28" --output docs/gastro28_annotation_summary.md
+python scripts/summarize_gastro28.py "/path/to/Gastro28" --output reports/gastro28/annotation-summary.md
 ```

@@ -430,10 +430,9 @@ def render_markdown(summary: dict[str, Any]) -> str:
             "## Re-run",
             "",
             "```bash",
-            "conda activate vlm",
             "python scripts/summarize_gastro28.py "
             f'"{summary["dataset_root"]}" '
-            "--output docs/gastro28_annotation_summary.md",
+            "--output reports/gastro28/annotation-summary.md",
             "```",
             "",
         ]
@@ -445,14 +444,12 @@ def main(argv: list[str] | None = None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "dataset_root",
-        nargs="?",
         type=Path,
-        default=Path("/run/media/yuxuanzhang/yuxuazha/Datasets/Gastro28"),
     )
     parser.add_argument(
         "--output",
         type=Path,
-        default=Path("docs/gastro28_annotation_summary.md"),
+        default=Path("reports/gastro28/annotation-summary.md"),
     )
     parser.add_argument("--json-output", type=Path)
     args = parser.parse_args(argv)
