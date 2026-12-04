@@ -1,13 +1,54 @@
-# EGSI local surgical video replay
+# EGSI real-time surgical video replay
 
-This repository contains a loopback-only, read-only replay demo for local
-Gastro28 case videos. It combines CRF's offline SCOPE segmentation and temporal
-phase models, a local Qwen3.5-4B VLM, and optional CRF StreamingASR.
+EGSI is a loopback-only, read-only research demo for local Gastro28 MP4 files.
+During browser playback it continuously feeds the current video time to SCOPE
+segmentation and temporal phase workers. A separate persistent microphone
+session runs StreamingASR and CRF's command/slot LLM. The existing local
+Qwen3.5-4B VLM remains available through **Analyze progress**.
 
-The UI presents image-space endoscope framing candidates, allow-listed
-instrument suggestions, phase context, and ASR/LLM feedback. All model outputs
-are unreviewed suggestions for human review. The demo has no robot-control
-endpoint and does not connect to hardware.
+The speech parser displays recognized task names and slots for review; it does
+not dispatch tasks. There are no robot-control endpoints or hardware
+connections. All visual, speech, and phase outputs are unreviewed model
+suggestions.
+
+## Setup
+
+The runtime uses the existing `scope` and `vlm` Conda environments. Use a
+Python 3.12 `scope` environment with PyTorch, OpenCV, Ultralytics, and PortAudio.
+Install the EGSI SCOPE extra and the vendored StreamingCommand package from the
+repository root:
+
+```bash
+conda activate scope
+conda install -c conda-forge portaudio
+python -m pip install -e ".[scope,dev]"
+python -m pip install -e "./vendor/streamingcommand_sdk[zipformer-stop]"
+```
+
+Install a PyTorch wheel appropriate for the host’s CPU/CUDA setup before the
+pip commands if the environment does not already have a compatible wheel.
+Keep the existing `vlm` environment for the local vLLM server.
+
+Prepare the SCOPE checkpoints and pinned speech/command models:
+
+```bash
+python scripts/prepare_models.py --scope-source /path/to/scope/checkpoints
+```
+
+`--scope-source` is only used to copy and verify checkpoints once; CRF is not
+needed at runtime. It can point to any directory with the checkpoint filenames
+listed in `src/egsi/scope/models.json` (for example, `../CRF/models/scope` if
+that folder is present). This checkout does not currently contain those weight
+files. The segmentation model must match the
+paired Causal MS-TCN or TeCNO temporal checkpoint. Speech weights are
+downloaded into `models/llm/` and require about 12 GB. Model weights and
+recognition archives are excluded from Git.
+
+To prepare just the speech models after SCOPE weights are already installed:
+
+```bash
+python scripts/prepare_models.py --skip-scope
+```
 
 ## Run
 
@@ -17,48 +58,60 @@ From the repository root:
 bash scripts/run_surgical_demo.sh
 ```
 
-Open [http://127.0.0.1:8091](http://127.0.0.1:8091). The launcher uses the
-existing `vlm`, `scope`, and `crf` Conda environments, CRF source/checkpoints,
-and local video/annotation directories. Defaults are:
+Open [http://127.0.0.1:8091](http://127.0.0.1:8091). The launcher starts the
+local VLM server, the EGSI replay server, and the live microphone worker. The
+default local inputs are:
 
 - Videos: `/home/yuxuanzhang/Workspace/Datasets/002_S8a_videos`
 - Annotations: `/home/yuxuanzhang/Workspace/Datasets/Gastro28`
-- CRF source: `../CRF`
+- SCOPE checkpoints: `models/scope/`
+- Voice configuration/cache: `config/voice.json`, `models/llm/`
 - VLM: `Qwen/Qwen3.5-4B`
 
-The first model load can take a few minutes and may download weights into the
-Hugging Face cache. The launcher waits for the local VLM to be ready before
-printing the UI URL; the default timeout is 600 seconds. Override it with
-`--vlm-startup-timeout` or `VLM_STARTUP_TIMEOUT`.
+The VLM server must finish loading before the launcher prints the UI URL. Its
+startup timeout defaults to 600 seconds; override it with
+`--vlm-startup-timeout` or `VLM_STARTUP_TIMEOUT`. Use
+`--no-vlm-server` only when a compatible VLM is already running on the
+configured loopback port. Use `--no-voice` to run without microphone inference.
 
-Useful environment overrides:
+Useful options and environment overrides:
 
-| Variable | Purpose |
+| Option / variable | Purpose |
 |---|---|
-| `CRF_ROOT` | CRF source and model directory |
-| `VIDEO_ROOT` | Local video directory |
-| `GASTRO28_ROOT` | Local annotation directory |
-| `VLM_MODEL_ID`, `VLM_MODEL` | Model ID and served alias |
-| `VLM_GPU`, `SCOPE_GPU` | GPU assignments |
+| `--video-root`, `VIDEO_ROOT` | Local MP4 directory |
+| `--annotations`, `GASTRO28_ROOT` | Local Gastro28 annotation directory |
+| `--scope-model`, `--temporal-model` | Select the paired SCOPE checkpoints |
+| `--voice-config` | Select the StreamingCommand configuration |
+| `--microphone`, `MICROPHONE` | Select a host microphone; default is system input |
+| `VLM_MODEL_ID`, `VLM_MODEL` | VLM model ID and served alias |
+| `VLM_GPU`, `SCOPE_GPU`, `VOICE_GPU` | Assign VLM, SCOPE, and optional separate voice GPUs |
+| `VOICE_DEVICE` | Torch device for the voice models, such as `cuda:1` or `cpu` |
 | `VLM_PORT`, `WEB_PORT` | Loopback service ports |
-| `ASR_PYTHON` | CRF Conda Python for offline transcription |
+| `ASR_PYTHON` | Optional interpreter for offline video-audio transcription |
 
-Use `python3 scripts/run_surgical_demo.py --no-vlm-server` only when a
-compatible VLM is already running on the configured loopback port. Full case
-videos can be selected for ASR; the supplied `extract/` clips have no audio.
-ASR can return an empty transcript, and speech recognition quality on
-speech-containing footage has not been validated.
+Set `asr.device` and `command.device` in `config/voice.json` to control their
+device selection when `VOICE_DEVICE` is unset. `VOICE_GPU` adds that GPU to the
+web process's visible devices and defaults voice inference to it, keeping SCOPE
+on `SCOPE_GPU`. The speech SDK runs continuously after model startup and
+archives its audio and events under `logs/voice/archives/`; disable this in the
+voice config if local microphone archiving is not wanted.
 
-## Evidence and safety boundaries
+## Runtime and evidence boundaries
 
-- SCOPE segmentation and temporal phase predictions are model outputs, not
-  reviewed clinical findings.
-- Gastro28 phase summaries are sparse dataset observations, not guidelines,
-  procedure order, or evidence of task completion.
-- Endoscope candidates are image coordinates, not physical robot targets.
-- Instrument suggestions require human review and do not authorize delivery.
-- Video, ASR, and VLM processing stays local; the web and VLM servers bind to
-  loopback. The demo does not issue robot commands.
+- MP4 decode, SCOPE segmentation/flow, temporal phase, live ASR/task parsing,
+  and web requests run independently. The playback and inference queues are
+  bounded and coalesce stale frame requests.
+- Temporal phase samples follow video time at approximately 1 Hz. Seeking or
+  discontinuous playback resets its causal context.
+- ASR transcripts and task/slot results are display-only. Audio, transcript,
+  and LLM Stop detections produce visible events but never trigger actions.
+- SCOPE masks and temporal phase labels are model outputs, not reviewed
+  clinical findings. Gastro28 summaries are dataset observations, not
+  guidelines or recommended procedure order.
+- Endoscope candidates are image coordinates, not robot targets. Instrument
+  suggestions do not authorize delivery.
+- Video, microphone, and VLM processing stays local. Both web and VLM servers
+  bind to loopback; the app exposes no robot-control endpoint.
 
 ## Tests
 
@@ -70,9 +123,15 @@ bash -n scripts/run_surgical_demo.sh
 ## Project contents
 
 ```text
-scripts/                         # Local VLM/UI launcher and CRF ASR adapter
-src/egsi/demo_web.py             # Replay server and read-only CRF adapter
-src/egsi/static/surgical_demo.html
-knowledge/dataset_observations/  # Phase summaries shown as dataset context
-tests/test_demo.py
+config/voice.json                  # EGSI-owned streaming ASR/command config
+scripts/prepare_models.py          # Checkpoint staging and voice-model download
+scripts/run_surgical_demo.py       # Local VLM and replay launcher
+scripts/transcribe_audio.py        # Offline video-audio ASR helper
+src/egsi/demo_web.py               # Replay web server and VLM adapter
+src/egsi/realtime.py               # Independent decode/segmentation/phase workers
+src/egsi/speech.py                 # Passive live ASR/task event adapter
+src/egsi/scope/                    # Vendored SCOPE model and camera modules
+vendor/streamingcommand_sdk/       # Vendored SDK, licenses, and provenance
+knowledge/dataset_observations/    # Dataset context shown in the UI
+tests/                             # Hardware-free regression tests
 ```

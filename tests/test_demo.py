@@ -16,6 +16,7 @@ from egsi.demo_web import (
     _polygon_centroid,
     _target_candidates,
 )
+from egsi.speech import SpeechService
 
 
 def test_video_identity_parses_case_and_extract_offset():
@@ -186,7 +187,6 @@ def test_video_route_serves_browser_byte_ranges(tmp_path):
     engine = DemoEngine(
         video_root=root,
         annotation_root=tmp_path / "annotations",
-        crf_root=tmp_path / "crf",
         vlm_base_url="http://127.0.0.1:8000/v1",
         vlm_model="test-model",
         asr_python=None,
@@ -217,3 +217,68 @@ def test_video_route_serves_browser_byte_ranges(tmp_path):
     assert status == 206
     assert content_range == "bytes 2-5/10"
     assert body == video_bytes[2:6]
+
+
+def test_speech_task_events_are_display_only_and_map_crf_task_names():
+    service = SpeechService(enabled=False)
+    service._publish(
+        {
+            "type": "command.final",
+            "segment_id": 7,
+            "status": "EXECUTE",
+            "resolved": True,
+            "execute": True,
+            "slots": {"I": "bend", "T": "none", "P": "up"},
+        }
+    )
+
+    row = service.snapshot()["events"][-1]
+
+    assert row["task_id"] == 5
+    assert row["task_name"] == "Look up"
+    assert row["execution_authorized"] is False
+    assert not any("dispatch" in key for key in row)
+
+
+def test_speech_stop_events_are_labeled_but_never_dispatched():
+    service = SpeechService(enabled=False)
+    service._publish({"type": "transcript.partial", "segment_id": 1, "text": "Stop"})
+    service._publish(
+        {
+            "type": "command.final",
+            "source": "acoustic_stop",
+            "segment_id": 1,
+            "status": "EXECUTE",
+            "resolved": True,
+            "execute": True,
+            "slots": {"I": "stop", "T": "none", "P": "none"},
+        }
+    )
+
+    text_stop, audio_stop = service.snapshot()["events"]
+    assert (text_stop["task_id"], text_stop["stop_path"]) == (0, "text")
+    assert (audio_stop["task_id"], audio_stop["stop_path"]) == (0, "audio")
+    assert text_stop["execution_authorized"] is False
+    assert audio_stop["execution_authorized"] is False
+
+
+def test_speech_displays_unresolved_task_candidate_without_authorizing_it():
+    service = SpeechService(enabled=False)
+    service._publish(
+        {
+            "type": "command.final",
+            "status": "CLARIFY",
+            "resolved": False,
+            "execute": False,
+            "clarification_required": True,
+            "question": "Which direction?",
+            "slots": {"I": "move", "T": "none", "P": "forward"},
+        }
+    )
+
+    row = service.snapshot()["events"][-1]
+
+    assert row["candidate_task_id"] == 1
+    assert row["candidate_task_name"] == "Go forward"
+    assert "task_id" not in row
+    assert row["execution_authorized"] is False

@@ -14,12 +14,20 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0"]
+scope = [
+  "numpy>=1.26,<3",
+  "opencv-python>=4.10,<6",
+  "ultralytics>=8.4,<9",
+  "torch>=2.11,<2.12",
+  "torchvision>=0.26,<0.27",
+  "torchaudio>=2.11,<2.12",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-egsi = ["static/*.html"]
+egsi = ["static/*.html", "scope/*.json", "scope/*.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

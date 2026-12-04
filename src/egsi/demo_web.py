@@ -1,7 +1,7 @@
-"""Loopback-only, read-only VLM surgery-progress demonstration UI.
+"""Loopback-only, read-only MP4, SCOPE, speech, and VLM replay application.
 
-The demo imports CRF's offline SCOPE perception code but never imports its
-robot-control path. All robot recommendations are display-only.
+All model outputs are displayed as unreviewed research suggestions. No robot
+control code or hardware connection is present.
 """
 
 from __future__ import annotations
@@ -14,21 +14,34 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlsplit
 from urllib.request import Request, urlopen
+
+from .perception import (
+    INSTRUMENT_IDS,
+    _polygon_centroid,
+    _serialize_detections,
+    serialize_refined_masks,
+    _target_candidates,
+)
+from .realtime import RealtimeScope
+from .speech import SpeechService
 
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_VIDEO_ROOT = Path("/home/yuxuanzhang/Workspace/Datasets/002_S8a_videos")
 DEFAULT_ANNOTATION_ROOT = Path("/home/yuxuanzhang/Workspace/Datasets/Gastro28")
-DEFAULT_CRF_ROOT = ROOT.parent / "CRF"
+DEFAULT_SCOPE_MODEL = ROOT / "models" / "scope" / "gastro28_yolo26m_seg.pt"
+DEFAULT_TEMPORAL_MODEL = ROOT / "models" / "scope" / "YOLO26m_CausalMSTCN_fold0.pt"
+DEFAULT_VOICE_CONFIG = ROOT / "config" / "voice.json"
 STATIC_PAGE = Path(__file__).with_name("static") / "surgical_demo.html"
 MAX_REQUEST_BYTES = 64 * 1024
 MAX_ASR_SECONDS = 12.0
-INSTRUMENT_IDS = {12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 25, 27}
 
 
 class DemoError(RuntimeError):
@@ -278,161 +291,92 @@ class DatasetPhaseKnowledge:
         return result
 
 
-def _polygon_centroid(points: list[list[float]]) -> tuple[float, float] | None:
-    if len(points) < 3:
-        if not points:
-            return None
-        return (
-            sum(point[0] for point in points) / len(points),
-            sum(point[1] for point in points) / len(points),
-        )
-    area2 = cx = cy = 0.0
-    for index, point in enumerate(points):
-        next_point = points[(index + 1) % len(points)]
-        cross = point[0] * next_point[1] - next_point[0] * point[1]
-        area2 += cross
-        cx += (point[0] + next_point[0]) * cross
-        cy += (point[1] + next_point[1]) * cross
-    if abs(area2) < 1e-8:
-        return (
-            sum(point[0] for point in points) / len(points),
-            sum(point[1] for point in points) / len(points),
-        )
-    return cx / (3.0 * area2), cy / (3.0 * area2)
-
-
-def _serialize_detections(detections, categories: dict[int, str], width: int, height: int) -> list[dict]:
-    rows = []
-    for item in detections:
-        polygon = [list(map(float, point)) for point in item.polygon]
-        if len(polygon) > 100:
-            stride = math.ceil(len(polygon) / 100)
-            polygon = polygon[::stride]
-        x1, y1, x2, y2 = map(int, item.bounds)
-        center = _polygon_centroid(polygon) or ((x1 + x2) / 2, (y1 + y2) / 2)
-        rows.append(
-            {
-                "class_id": int(item.class_id),
-                "label": categories.get(int(item.class_id), f"class-{item.class_id}"),
-                "confidence": round(float(item.confidence), 4),
-                "bounds": [x1, y1, x2, y2],
-                "center_px": [round(center[0], 1), round(center[1], 1)],
-                "center_norm": [
-                    round(center[0] / max(1, width), 5),
-                    round(center[1] / max(1, height), 5),
-                ],
-                "polygon": polygon,
-            }
-        )
-    return rows
-
-
-def _target_candidates(detections: list[dict], width: int, height: int) -> list[dict]:
-    tools = [item for item in detections if item["class_id"] in INSTRUMENT_IDS]
-    candidates = []
-    if not tools:
-        return candidates
-
-    weights = [max(0.01, item["confidence"]) for item in tools]
-    total_weight = sum(weights)
-    center_x = sum(item["center_px"][0] * weight for item, weight in zip(tools, weights)) / total_weight
-    center_y = sum(item["center_px"][1] * weight for item, weight in zip(tools, weights)) / total_weight
-    candidates.append(
-        {
-            "id": "workspace_centroid",
-            "label": "confidence-weighted centroid of segmented instrument masks",
-            "x_px": round(center_x, 1),
-            "y_px": round(center_y, 1),
-            "x_norm": round(center_x / max(1, width), 5),
-            "y_norm": round(center_y / max(1, height), 5),
-            "basis_labels": sorted({item["label"] for item in tools}),
-        }
-    )
-    x1 = min(item["bounds"][0] for item in tools)
-    y1 = min(item["bounds"][1] for item in tools)
-    x2 = max(item["bounds"][2] for item in tools)
-    y2 = max(item["bounds"][3] for item in tools)
-    bbox_x, bbox_y = (x1 + x2) / 2, (y1 + y2) / 2
-    candidates.append(
-        {
-            "id": "instrument_region_bbox_center",
-            "label": "center of the bounding box enclosing segmented instruments",
-            "x_px": round(bbox_x, 1),
-            "y_px": round(bbox_y, 1),
-            "x_norm": round(bbox_x / max(1, width), 5),
-            "y_norm": round(bbox_y / max(1, height), 5),
-            "basis_labels": sorted({item["label"] for item in tools}),
-        }
-    )
-    for index, item in enumerate(sorted(tools, key=lambda row: row["confidence"], reverse=True)[:6]):
-        candidates.append(
-            {
-                "id": f"tool_center_{index + 1}",
-                "label": f"center of {item['label']} mask",
-                "x_px": item["center_px"][0],
-                "y_px": item["center_px"][1],
-                "x_norm": item["center_norm"][0],
-                "y_norm": item["center_norm"][1],
-                "basis_labels": [item["label"]],
-            }
-        )
-    return candidates
-
-
 class ScopeAnalyzer:
-    """Lazy adapter to CRF's offline segmentation and temporal phase models."""
+    """Own EGSI's paired SCOPE models with independent detector/phase locks."""
 
-    def __init__(self, crf_root: str | Path):
-        self.crf_root = Path(crf_root).expanduser().resolve()
-        self._lock = threading.RLock()
-        self._loaded = False
-        self._error = None
+    def __init__(
+        self,
+        surgical_model: str | Path = DEFAULT_SCOPE_MODEL,
+        temporal_model: str | Path = DEFAULT_TEMPORAL_MODEL,
+    ):
+        self.surgical_model = Path(surgical_model).expanduser().resolve()
+        self.temporal_model = Path(temporal_model).expanduser().resolve()
+        self._detector_lock = threading.RLock()
+        self._phase_lock = threading.RLock()
         self._detector = None
         self._phase = None
+        self._detector_error = None
+        self._phase_error = None
         self._categories = {}
         self._phase_names = ()
 
     @property
     def status(self) -> dict:
         return {
-            "loaded": self._loaded,
-            "error": self._error,
-            "source": "CRF SCOPE/Gastro28 models",
+            "loaded": self._detector is not None and self._phase is not None,
+            "detector": "ready" if self._detector is not None else (
+                "error" if self._detector_error else "not_loaded"
+            ),
+            "phase": "ready" if self._phase is not None else (
+                "error" if self._phase_error else "not_loaded"
+            ),
+            "error": self._detector_error or self._phase_error,
+            "source": "EGSI vendored SCOPE/Gastro28 models",
+            "surgical_model": str(self.surgical_model),
+            "temporal_model": str(self.temporal_model),
         }
 
-    def _load(self) -> None:
-        if self._loaded:
-            return
-        if self._error:
-            raise DemoError(self._error)
-        source = self.crf_root / "src"
-        if not source.is_dir():
-            self._error = f"CRF source tree not found: {source}"
-            raise DemoError(self._error)
-        if str(source) not in os.sys.path:
-            os.sys.path.insert(0, str(source))
-        try:
-            from scope.catalog import (
-                PHASE_NAMES,
-                SURGICAL_CATEGORIES,
-                SURGICAL_MODEL_PATH,
-                TEMPORAL_MODEL_PATH,
-            )
-            from scope.surgical import SurgicalDetector, load_phase
+    def load_detector(self) -> None:
+        with self._detector_lock:
+            if self._detector is not None:
+                return
+            if self._detector_error:
+                raise DemoError(self._detector_error)
+            try:
+                from .scope.catalog import SURGICAL_CATEGORIES
+                from .scope.surgical import SurgicalDetector
 
-            if not Path(SURGICAL_MODEL_PATH).is_file():
-                raise FileNotFoundError(f"Segmentation checkpoint missing: {SURGICAL_MODEL_PATH}")
-            if not Path(TEMPORAL_MODEL_PATH).is_file():
-                raise FileNotFoundError(f"Temporal checkpoint missing: {TEMPORAL_MODEL_PATH}")
-            self._detector = SurgicalDetector(SURGICAL_MODEL_PATH)
-            self._phase = load_phase(SURGICAL_MODEL_PATH, TEMPORAL_MODEL_PATH)
-            self._phase.set_context_window(16)
-            self._categories = dict(SURGICAL_CATEGORIES)
-            self._phase_names = tuple(PHASE_NAMES)
-            self._loaded = True
-        except Exception as error:
-            self._error = f"{type(error).__name__}: {error}"
-            raise DemoError(self._error) from error
+                if not self.surgical_model.is_file():
+                    raise FileNotFoundError(
+                        f"Segmentation checkpoint missing: {self.surgical_model}. "
+                        "Run scripts/prepare_models.py first."
+                    )
+                detector = SurgicalDetector(str(self.surgical_model))
+                self._detector = detector
+                self._categories = dict(SURGICAL_CATEGORIES)
+            except Exception as error:
+                message = f"{type(error).__name__}: {error}"
+                self._detector_error = message
+                raise DemoError(message) from error
+
+    def load_phase(self) -> None:
+        with self._phase_lock:
+            if self._phase is not None:
+                return
+            if self._phase_error:
+                raise DemoError(self._phase_error)
+            try:
+                from .scope.catalog import PHASE_NAMES
+                from .scope.surgical import load_phase
+
+                if not self.surgical_model.is_file():
+                    raise FileNotFoundError(
+                        f"Segmentation checkpoint missing: {self.surgical_model}. "
+                        "Run scripts/prepare_models.py first."
+                    )
+                if not self.temporal_model.is_file():
+                    raise FileNotFoundError(
+                        f"Temporal checkpoint missing: {self.temporal_model}. "
+                        "Run scripts/prepare_models.py first."
+                    )
+                phase = load_phase(str(self.surgical_model), str(self.temporal_model))
+                phase.set_context_window(16)
+                self._phase = phase
+                self._phase_names = tuple(PHASE_NAMES)
+            except Exception as error:
+                message = f"{type(error).__name__}: {error}"
+                self._phase_error = message
+                raise DemoError(message) from error
 
     @staticmethod
     def read_frames(path: Path, times_s: list[float]):
@@ -468,25 +412,46 @@ class ScopeAnalyzer:
         return ScopeAnalyzer.read_frames(path, [time_s])[0]
 
     def inspect(self, video_path: Path, time_s: float) -> dict:
-        import cv2
-
         frame, actual_time = self.read_frame(video_path, time_s)
+        return self.inspect_frame(
+            frame, actual_time, captured_at=time.monotonic(), flow_enabled=False
+        )
+
+    def inspect_frame(
+        self, frame, time_s: float, *, captured_at=None, flow_enabled=True
+    ) -> dict:
         height, width = frame.shape[:2]
-        with self._lock:
-            self._load()
+        self.load_detector()
+        captured_at = time.monotonic() if captured_at is None else captured_at
+        with self._detector_lock:
             detections = self._detector.detect(
-                frame, None, captured_at=actual_time, flow_enabled=False
+                frame, None, captured_at=captured_at, flow_enabled=flow_enabled
             )
-        serialized = _serialize_detections(detections, self._categories, width, height)
+            categories = dict(self._categories)
+            refined_masks = getattr(self._detector, "segmentation_masks", None)
+        serialized = _serialize_detections(detections, categories, width, height)
         return {
-            "time_s": actual_time,
+            "time_s": float(time_s),
             "width": width,
             "height": height,
             "detections": serialized,
+            "flow_masks": serialize_refined_masks(
+                refined_masks, categories, width, height
+            ),
             "target_candidates": _target_candidates(serialized, width, height),
-            "source": "CRF Gastro28 YOLO26m segmentation",
+            "source": "EGSI Gastro28 YOLO26m segmentation",
             "visual_overlay": False,
         }
+
+    def step_phase(self, frame) -> list[dict]:
+        self.load_phase()
+        with self._phase_lock:
+            return self._phase.step(frame_bgr=frame)
+
+    def reset_phase(self) -> None:
+        with self._phase_lock:
+            if self._phase is not None:
+                self._phase.reset()
 
     def predict_phase(self, video_path: Path, time_s: float) -> list[dict]:
         history = []
@@ -495,12 +460,11 @@ class ScopeAnalyzer:
         samples = self.read_frames(
             video_path, [float(sample_s) for sample_s in range(start, end + 1)]
         )
-        with self._lock:
-            self._load()
-            self._phase.reset()
-            for frame, actual_time in samples:
-                top3 = self._phase.step(frame_bgr=frame)
-                history.append({"time_s": actual_time, "top3": top3})
+        self.load_phase()
+        self.reset_phase()
+        for frame, actual_time in samples:
+            top3 = self.step_phase(frame)
+            history.append({"time_s": actual_time, "top3": top3})
         return history
 
 
@@ -818,43 +782,59 @@ class DemoEngine:
         self,
         video_root: str | Path,
         annotation_root: str | Path,
-        crf_root: str | Path,
         vlm_base_url: str,
         vlm_model: str,
-        asr_python: str | None,
+        asr_python: str | None = None,
         knowledge_root: str | Path | None = None,
+        scope_model: str | Path = DEFAULT_SCOPE_MODEL,
+        temporal_model: str | Path = DEFAULT_TEMPORAL_MODEL,
+        voice_config: str | Path = DEFAULT_VOICE_CONFIG,
+        microphone: str | int | None = None,
+        voice_device: str | None = None,
+        voice_enabled: bool = False,
     ):
         self.videos = VideoCatalog(video_root)
         self.annotations = AnnotationIndex(annotation_root)
         self.phase_knowledge = DatasetPhaseKnowledge(
             knowledge_root or ROOT / "knowledge"
         )
-        self.scope = ScopeAnalyzer(crf_root)
+        self.scope = ScopeAnalyzer(scope_model, temporal_model)
+        self.live_scope = RealtimeScope(self.videos, self.scope)
         self.vlm = LocalVLM(vlm_base_url, vlm_model)
-        self.crf_root = Path(crf_root).expanduser().resolve()
-        self.asr_python = asr_python or ""
+        self.voice_config = Path(voice_config).expanduser().resolve()
+        self.asr_python = str(Path(asr_python).expanduser().resolve()) if asr_python else sys.executable
+        self.speech = SpeechService(
+            self.voice_config,
+            microphone,
+            model_device=voice_device,
+            enabled=voice_enabled,
+        )
         self.vlm_model = vlm_model
+        self._started = False
+
+    def start(self):
+        if self._started:
+            return self
+        self.live_scope.start()
+        self.speech.start()
+        self._started = True
+        return self
+
+    def close(self):
+        self.live_scope.close()
+        self.speech.close()
+        self._started = False
 
     def health(self) -> dict:
+        speech = self.speech.snapshot()
         return {
             "video_count": len(self.videos.list()),
             "scope": self.scope.status,
+            "live_scope": self.live_scope.snapshot(),
             "vlm": self.vlm.status(),
-            "asr_available": bool(
-                self.asr_python
-                and Path(self.asr_python).is_file()
-                and list(
-                    (
-                        self.crf_root
-                        / "models"
-                        / "llm"
-                        / "hub"
-                        / "models--Qwen--Qwen3-ASR-1.7B"
-                        / "snapshots"
-                    ).glob("*/config.json")
-                )
-            ),
-            "mode": "read_only_shadow_demo",
+            "speech": speech,
+            "asr_available": speech["enabled"],
+            "mode": "read_only_realtime_replay",
             "hardware_control_enabled": False,
         }
 
@@ -898,8 +878,19 @@ class DemoEngine:
             time_s = duration
 
         path = self.videos.path(video_id)
-        visual = self.scope.inspect(path, time_s)
-        phase_history = self.scope.predict_phase(path, visual["time_s"])
+        live_state = self.live_scope.snapshot()
+        live_visual = live_state.get("visual")
+        live_stage = live_state.get("stage") or {}
+        if (
+            live_state.get("playback", {}).get("video_id") == video_id
+            and isinstance(live_visual, dict)
+            and abs(float(live_visual.get("time_s", -1000)) - time_s) <= 1.5
+        ):
+            visual = live_visual
+            phase_history = list(live_stage.get("history") or [])
+        else:
+            visual = self.scope.inspect(path, time_s)
+            phase_history = self.scope.predict_phase(path, visual["time_s"])
         global_time = visual["time_s"] + info.get("source_offset_s", 0)
         annotation_rows = self.annotations.nearby(info.get("case_id"), global_time)
         phase_observations = self.phase_knowledge.for_predictions(phase_history)
@@ -921,10 +912,10 @@ class DemoEngine:
             "video_source_offset_s": info.get("source_offset_s", 0),
             "phase_history": phase_history[-8:],
             "evidence_provenance": {
-                "segmentation": "CRF Gastro28 YOLO26m model inference; unreviewed",
-                "phase": "CRF causal temporal phase model; unreviewed",
+                "segmentation": "EGSI-vendored Gastro28 YOLO26m model inference; unreviewed",
+                "phase": "EGSI-vendored causal temporal phase model; unreviewed",
                 "annotations": "Gastro28 context annotations; dataset observation only",
-                "robot_telemetry": "not available in this prerecorded-video demo",
+                "robot_telemetry": "not available in this local-video replay demo",
             },
             "detections": [
                 {
@@ -985,9 +976,7 @@ class DemoEngine:
         context_prompt: str = "",
     ) -> dict:
         if not self.asr_python or not Path(self.asr_python).is_file():
-            raise DemoError(
-                "CRF ASR Python environment not configured. Set ASR_PYTHON or use the provided run script."
-            )
+            raise DemoError("Python interpreter for ASR was not found.")
         if not math.isfinite(time_s) or time_s < 0:
             raise DemoError("start_s must be nonnegative.")
         if not math.isfinite(duration_s) or not 1 <= duration_s <= MAX_ASR_SECONDS:
@@ -1020,7 +1009,7 @@ class DemoEngine:
                 + ", ".join(context_terms)
             )
         ffmpeg = os.environ.get("FFMPEG", "ffmpeg")
-        asr_script = ROOT / "scripts" / "transcribe_crf_audio.py"
+        asr_script = ROOT / "scripts" / "transcribe_audio.py"
         with tempfile.TemporaryDirectory(prefix="egsi-asr-") as temp_dir:
             wav_path = Path(temp_dir) / "clip.wav"
             command = [
@@ -1064,8 +1053,8 @@ class DemoEngine:
                         self.asr_python,
                         str(asr_script),
                         str(wav_path),
-                        "--crf-root",
-                        str(self.crf_root),
+                        "--config",
+                        str(self.voice_config),
                         "--prompt",
                         context_prompt,
                     ],
@@ -1075,7 +1064,7 @@ class DemoEngine:
                     timeout=240,
                 )
             except (OSError, subprocess.TimeoutExpired) as error:
-                raise DemoError(f"CRF ASR failed to run: {error}") from error
+                raise DemoError(f"EGSI ASR failed to run: {error}") from error
             result_line = next(
                 (
                     line[len("EGSI_ASR_JSON=") :]
@@ -1086,7 +1075,7 @@ class DemoEngine:
             )
             if result_line is None:
                 details = (run.stderr or run.stdout)[-800:]
-                raise DemoError(f"CRF ASR returned no result: {details}")
+                raise DemoError(f"EGSI ASR returned no result: {details}")
             result = json.loads(result_line)
             if run.returncode != 0 and result.get("error"):
                 raise DemoError(result["error"])
@@ -1198,6 +1187,16 @@ class DemoRequestHandler(BaseHTTPRequestHandler):
                 self.wfile.write(body)
             elif parsed.path == "/api/health":
                 self._json(200, self.demo.health())
+            elif parsed.path == "/api/live/state":
+                self._json(200, self.demo.live_scope.snapshot())
+            elif parsed.path == "/api/voice":
+                try:
+                    after = int(query.get("after", ["0"])[0])
+                    if after < 0:
+                        raise ValueError()
+                except ValueError:
+                    return self._json(400, {"error": "Expected a nonnegative event cursor."})
+                self._json(200, self.demo.speech.snapshot(after))
             elif parsed.path == "/api/videos":
                 self._json(200, {"videos": self.demo.videos.list()})
             elif parsed.path == "/api/video":
@@ -1242,7 +1241,14 @@ class DemoRequestHandler(BaseHTTPRequestHandler):
                 raise DemoError("Request JSON must be an object.")
             video_id = str(body.get("video_id", ""))
             time_s = float(body.get("time_s", 0))
-            if parsed.path == "/api/guidance":
+            if parsed.path == "/api/live/playback":
+                playing = body.get("playing")
+                seeked = body.get("seeked", False)
+                state = self.demo.live_scope.submit(
+                    video_id, time_s, playing=playing, seeked=seeked
+                )
+                self._json(200, state)
+            elif parsed.path == "/api/guidance":
                 transcript = body.get("transcript", "")
                 if not isinstance(transcript, str):
                     raise DemoError("transcript must be text.")
@@ -1280,28 +1286,39 @@ def serve(
     port: int,
     video_root: str | Path,
     annotation_root: str | Path,
-    crf_root: str | Path,
     vlm_base_url: str,
     vlm_model: str,
-    asr_python: str | None,
+    asr_python: str | None = None,
     knowledge_root: str | Path | None = None,
+    scope_model: str | Path = DEFAULT_SCOPE_MODEL,
+    temporal_model: str | Path = DEFAULT_TEMPORAL_MODEL,
+    voice_config: str | Path = DEFAULT_VOICE_CONFIG,
+    microphone: str | int | None = None,
+    voice_device: str | None = None,
+    voice_enabled: bool = True,
 ) -> None:
     if host not in {"127.0.0.1", "localhost", "::1"}:
-        raise ValueError("The VLM surgery demo must bind to loopback only.")
+        raise ValueError("The EGSI demo must bind to loopback only.")
     engine = DemoEngine(
         video_root=video_root,
         annotation_root=annotation_root,
-        crf_root=crf_root,
         knowledge_root=knowledge_root,
         vlm_base_url=vlm_base_url,
         vlm_model=vlm_model,
         asr_python=asr_python,
+        scope_model=scope_model,
+        temporal_model=temporal_model,
+        voice_config=voice_config,
+        microphone=microphone,
+        voice_device=voice_device,
+        voice_enabled=voice_enabled,
     )
     server = ThreadingHTTPServer((host, port), DemoRequestHandler)
     server.daemon_threads = True
     server.demo = engine  # type: ignore[attr-defined]
+    engine.start()
     print(
-        f"EGSI read-only VLM demo: http://{host}:{server.server_port} "
+        f"EGSI read-only real-time replay: http://{host}:{server.server_port} "
         f"(videos={engine.videos.root}; no robot-control endpoints)",
         flush=True,
     )
@@ -1311,6 +1328,7 @@ def serve(
         pass
     finally:
         server.server_close()
+        engine.close()
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -1319,26 +1337,39 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--port", type=int, default=8091)
     parser.add_argument("--video-root", type=Path, default=DEFAULT_VIDEO_ROOT)
     parser.add_argument("--annotations", type=Path, default=DEFAULT_ANNOTATION_ROOT)
-    parser.add_argument("--crf-root", type=Path, default=DEFAULT_CRF_ROOT)
     parser.add_argument("--knowledge-root", type=Path, default=ROOT / "knowledge")
+    parser.add_argument("--scope-model", type=Path, default=DEFAULT_SCOPE_MODEL)
+    parser.add_argument("--temporal-model", type=Path, default=DEFAULT_TEMPORAL_MODEL)
+    parser.add_argument("--voice-config", type=Path, default=DEFAULT_VOICE_CONFIG)
+    parser.add_argument("--microphone", help="Microphone device name or index.")
+    parser.add_argument(
+        "--voice-device",
+        help="Torch device for ASR/command models (for example cuda:1 or cpu).",
+    )
+    parser.add_argument("--no-voice", action="store_true", help="Disable the live microphone worker.")
+    parser.add_argument("--asr-python", default=os.environ.get("ASR_PYTHON"))
     parser.add_argument(
         "--vlm-base-url", default=os.environ.get("VLM_BASE_URL", "http://127.0.0.1:8000/v1")
     )
     parser.add_argument(
         "--vlm-model", default=os.environ.get("VLM_MODEL", "Qwen3.5-4B")
     )
-    parser.add_argument("--asr-python", default=os.environ.get("ASR_PYTHON"))
     args = parser.parse_args(argv)
     serve(
         host=args.host,
         port=args.port,
         video_root=args.video_root,
         annotation_root=args.annotations,
-        crf_root=args.crf_root,
         knowledge_root=args.knowledge_root,
         vlm_base_url=args.vlm_base_url,
         vlm_model=args.vlm_model,
         asr_python=args.asr_python,
+        scope_model=args.scope_model,
+        temporal_model=args.temporal_model,
+        voice_config=args.voice_config,
+        microphone=args.microphone,
+        voice_device=args.voice_device,
+        voice_enabled=not args.no_voice,
     )
 
 

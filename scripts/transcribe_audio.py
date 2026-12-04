@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Use CRF's offline ASR-only pipeline on a short, extracted local audio clip."""
+"""Use EGSI's vendored StreamingASR on a short local audio clip."""
 
 from __future__ import annotations
 
@@ -11,32 +11,32 @@ from pathlib import Path
 import sys
 
 
+ROOT = Path(__file__).resolve().parents[1]
+SDK_SOURCE = ROOT / "vendor" / "streamingcommand_sdk" / "src"
+DEFAULT_CONFIG = ROOT / "config" / "voice.json"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("audio", type=Path)
-    parser.add_argument("--crf-root", type=Path, required=True)
-    parser.add_argument("--config", type=Path)
+    parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     parser.add_argument("--prompt", default="")
     args = parser.parse_args()
 
-    crf_root = args.crf_root.expanduser().resolve()
-    sdk_source = crf_root / "src" / "llm" / "streamingcommand_sdk" / "src"
-    sys.path.insert(0, str(sdk_source))
-    config_path = args.config or crf_root / "src" / "llm" / "settings.json"
+    sys.path.insert(0, str(SDK_SOURCE))
 
     async def transcribe() -> dict:
         from streamingcommand import StreamingASR, StreamingConfig
 
-        config = StreamingConfig.load(config_path)
+        config = StreamingConfig.load(args.config)
         config.offline = True
         config.parallel_start = False
         config.command.enabled = False
         config.command.acoustic_stop = False
-        config.asr.device = "cuda:0" if os.environ.get("CUDA_VISIBLE_DEVICES") else "auto"
+        if os.environ.get("VOICE_DEVICE"):
+            config.asr.device = os.environ["VOICE_DEVICE"]
         config.asr.num_workers = 1
         config.asr.warmup = False
-        # This replay demo returns text to the UI; do not create an additional
-        # persistent CRF audio/event archive.
         config.recording.enabled = False
         config.recording.events = False
         recognizer = await StreamingASR.initialize(config=config)
@@ -83,7 +83,7 @@ def main() -> int:
             or (partials[-1] if partials else ""),
             "is_final": bool(finals),
             "segments": events,
-            "source": "CRF StreamingASR offline profile",
+            "source": "EGSI vendored StreamingASR offline profile",
         }
 
     try:

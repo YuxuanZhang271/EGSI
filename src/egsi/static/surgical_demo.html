@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>EGSI · VLM Surgery Progress Demo</title>
+  <title>EGSI · Real-time Surgical Replay</title>
   <style>
     :root {
       color-scheme: dark;
@@ -150,6 +150,21 @@
     .evidence-list { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
     .evidence-tag { border: 1px solid #2e4445; color: #9dc8c2; border-radius: 6px; padding: 3px 6px; font-size: 10px; }
     .model-pill { color: var(--muted); font: 10px ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .live-speech {
+      margin: 8px 0; padding: 9px; border: 1px solid var(--line); border-radius: 9px;
+      background: rgba(9,13,16,.55);
+    }
+    .live-speech-head { display:flex; justify-content:space-between; gap:8px; align-items:center; }
+    .live-feed {
+      max-height: 150px; overflow:auto; margin-top:7px; padding:5px;
+      border:1px solid #29363c; border-radius:6px; background:#0e1418;
+      color:#b9c8ce; font:10px/1.5 ui-monospace,Consolas,monospace;
+    }
+    .live-feed-row { padding:4px 3px; border-bottom:1px solid #29363c; overflow-wrap:anywhere; }
+    .live-feed-row:last-child { border-bottom:0; }
+    .live-feed-row[data-task="true"] { color:var(--teal); border-left:2px solid var(--teal); padding-left:6px; }
+    .live-feed-row[data-stop="true"] { color:var(--amber); border-left:2px solid var(--amber); padding-left:6px; }
+    .live-current { color:#d5e0e5; font-size:11px; min-height:20px; margin-top:6px; white-space:pre-wrap; }
     @media (max-width: 980px) {
       .layout { grid-template-columns: 1fr; }
       .right-column { grid-template-columns: 1fr; }
@@ -169,15 +184,15 @@
     <div class="brand">
       <div class="brand-mark">E</div>
       <div>
-        <h1>EGSI · VLM Progress Demo</h1>
-        <div class="subtitle">Video + SCOPE + dataset annotations · no live robot telemetry</div>
+        <h1>EGSI · Real-time Surgical Replay</h1>
+        <div class="subtitle">MP4 playback + live microphone + SCOPE · no live robot telemetry</div>
       </div>
     </div>
     <div class="badges">
       <span class="badge local">LOCAL SESSION</span>
-      <span class="badge" id="scopeBadge">SCOPE loading</span>
+          <span class="badge" id="scopeBadge">SCOPE starting</span>
       <span class="badge" id="vlmBadge">VLM checking</span>
-      <span class="badge" id="asrBadge">ASR checking</span>
+          <span class="badge" id="asrBadge">Speech starting</span>
       <span class="badge warn">NO ROBOT CONTROL</span>
     </div>
   </header>
@@ -205,7 +220,8 @@
         <div class="strip" id="phaseHistory">
           <span class="chip">Temporal phase predictions appear here</span>
         </div>
-        <div class="status-line">Overlay legend: colored polygons = SCOPE masks · gold C# = image-space candidates · teal = VLM-selected candidate</div>
+        <div class="status-line">Overlay legend: colored polygons = SCOPE masks · translucent fills = flow refinement · gold C# = image-space candidates · teal = VLM-selected candidate</div>
+        <div class="status-line" id="liveStatus">Select a video; playback frames are analyzed continuously.</div>
         <div class="status-line" id="operationStatus"></div>
         <div class="annotation">
           <div class="section-title"><span>Nearby Gastro28 annotation</span><span id="annotationRef">No match</span></div>
@@ -252,6 +268,15 @@
             <button id="transcribeBtn">Transcribe 8s near playhead</button>
             <span class="model-pill" id="audioStatus">Video audio status unknown</span>
           </div>
+          <div class="live-speech">
+            <div class="live-speech-head">
+              <span class="small-label">Live microphone · ASR + task parser</span>
+              <span class="model-pill" id="speechStatus">Starting</span>
+            </div>
+            <div class="live-current" id="liveTranscript">Waiting for microphone transcript…</div>
+            <div class="live-current" id="liveTask">No recognized task yet.</div>
+            <div class="live-feed" id="speechEvents" role="log" aria-live="polite"></div>
+          </div>
           <div class="field transcript-box">
             <label for="transcript">Editable ASR transcript</label>
             <textarea id="transcript" maxlength="3000" placeholder="Transcribed speech appears here, or type a test utterance."></textarea>
@@ -279,6 +304,12 @@
     let transcriptMetadata = {source: "user_supplied"};
     let autoTranscript = "";
     let busy = false;
+    let voiceCursor = 0;
+    const seenTextStops = new Set();
+    let playbackSyncInFlight = false;
+    let pendingPlaybackSync = null;
+    let videoPumpActive = false;
+    let lastVideoFrameSent = 0;
 
     function esc(value) {
       return String(value ?? "").replace(/[&<>"']/g, ch => ({
@@ -316,6 +347,46 @@
     function currentVideoTime() {
       return Number.isFinite(video.currentTime) ? video.currentTime : 0;
     }
+    async function syncPlayback(seeked = false) {
+      if (!selectedVideo) return;
+      pendingPlaybackSync = {
+        video_id: selectedVideo,
+        time_s: currentVideoTime(),
+        playing: !video.paused && !video.ended,
+        seeked: seeked || Boolean(pendingPlaybackSync?.seeked)
+      };
+      if (playbackSyncInFlight) return;
+      playbackSyncInFlight = true;
+      try {
+        while (pendingPlaybackSync) {
+          const body = pendingPlaybackSync;
+          pendingPlaybackSync = null;
+          await api("/api/live/playback", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify(body)
+          });
+        }
+      } catch (error) {
+        $("liveStatus").textContent = `SCOPE playback input: ${error.message}`;
+      } finally {
+        playbackSyncInFlight = false;
+      }
+    }
+    function pumpVideoFrames() {
+      if (!video.requestVideoFrameCallback || videoPumpActive) return;
+      videoPumpActive = true;
+      const onFrame = now => {
+        if (!videoPumpActive) return;
+        if (!video.paused && !video.ended && now - lastVideoFrameSent >= 120) {
+          lastVideoFrameSent = now;
+          syncPlayback(false);
+        }
+        if (!video.paused && !video.ended) video.requestVideoFrameCallback(onFrame);
+        else videoPumpActive = false;
+      };
+      video.requestVideoFrameCallback(onFrame);
+    }
     function updateClock() {
       const info = getVideoInfo();
       const time = currentVideoTime();
@@ -345,6 +416,16 @@
       if (!canvas.width || !canvas.height) return;
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       if (!lastInspection) return;
+      for (const mask of lastInspection.flow_masks || []) {
+        const points = mask.polygon || [];
+        if (points.length < 3) continue;
+        const color = colorFor(mask.class_id);
+        ctx.beginPath();
+        points.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
+        ctx.closePath();
+        ctx.fillStyle = color.replace("hsl", "hsla").replace(")", " / 0.12)");
+        ctx.fill();
+      }
       for (const detection of lastInspection.detections || []) {
         const points = detection.polygon || [];
         const color = colorFor(detection.class_id);
@@ -535,16 +616,122 @@
     async function loadHealth() {
       try {
         const health = await api("/api/health");
-        $("scopeBadge").textContent = health.scope?.loaded ? "SCOPE ready" : "SCOPE lazy";
-        $("scopeBadge").className = `badge ${health.scope?.loaded ? "local" : ""}`;
+        const scopeState = health.live_scope?.workers || {};
+        const scopeError = ["decode", "segmentation", "temporal"].some(
+          key => scopeState[key]?.status === "error"
+        );
+        const scopeReady = ["segmentation", "temporal"].every(
+          key => scopeState[key]?.status === "ready"
+        );
+        $("scopeBadge").textContent = scopeError ? "SCOPE error" : scopeReady ? "SCOPE ready" : "SCOPE loading";
+        $("scopeBadge").className = `badge ${scopeReady ? "local" : scopeError ? "warn" : ""}`;
         $("vlmBadge").textContent = health.vlm?.ready ? `VLM ready · ${health.vlm.model}` : "VLM warming/offline";
         $("vlmBadge").className = `badge ${health.vlm?.ready ? "local" : "warn"}`;
         if (health.vlm?.message) $("vlmBadge").title = health.vlm.message;
-        $("asrBadge").textContent = health.asr_available ? "ASR assets present" : "ASR unavailable";
-        $("asrBadge").className = `badge ${health.asr_available ? "local" : "warn"}`;
+        const speech = health.speech || {};
+        const speechReady = ["ready", "listening"].includes(speech.status);
+        $("asrBadge").textContent = !speech.enabled ? "Speech off" : speechReady ? "ASR + task LLM ready" : speech.status === "error" ? "Speech error" : "Speech loading";
+        $("asrBadge").className = `badge ${speechReady ? "local" : speech.enabled ? "warn" : ""}`;
+        $("speechStatus").textContent = !speech.enabled ? "Disabled" : speech.error || speech.status || "Starting";
+        if (speech.error) $("speechStatus").title = speech.error;
       } catch (error) {
         $("scopeBadge").textContent = "Backend unavailable";
         $("vlmBadge").textContent = error.message;
+      }
+    }
+    async function loadLiveState() {
+      try {
+        const state = await api("/api/live/state");
+        const playback = state.playback || {};
+        const visual = state.visual;
+        const stage = state.stage || {};
+        if (playback.video_id === selectedVideo && visual) {
+          lastInspection = visual;
+          if (lastGuidance && Math.abs(Number(lastGuidance.video?.time_s) - Number(visual.time_s)) > 0.5) {
+            lastGuidance = null;
+          }
+          syncCanvas();
+          $("liveStatus").textContent =
+            `SCOPE frame ${state.frame_id || "—"} · ${secondsText(visual.time_s)} · ${visual.detections?.length || 0} instances · segmentation ${state.workers?.segmentation?.status || "—"}`;
+        } else if (state.workers?.segmentation?.error) {
+          $("liveStatus").textContent = `SCOPE segmentation: ${state.workers.segmentation.error}`;
+        }
+        if (playback.video_id === selectedVideo && stage.history) {
+          renderPhaseHistory(stage.history);
+        }
+        const temporalError = state.workers?.temporal?.error;
+        if (temporalError) $("liveStatus").title = `Temporal phase: ${temporalError}`;
+        else $("liveStatus").removeAttribute("title");
+      } catch (error) {
+        $("liveStatus").textContent = `Live SCOPE unavailable: ${error.message}`;
+      }
+    }
+    function speechEventText(event) {
+      const type = event.type || "event";
+      const taskName = event.task_name || event.candidate_task_name;
+      if (taskName) {
+        const slots = event.slots ? ` · ${JSON.stringify(event.slots)}` : "";
+        const path = event.stop_path ? ` · ${event.stop_path.toUpperCase()} Stop` : "";
+        const status = event.status ? ` · ${event.status}` : "";
+        const candidate = event.task_name ? "Recognized" : "Candidate";
+        const question = event.question ? ` · ${event.question}` : "";
+        return `${candidate} ${taskName} (Task ${event.task_id ?? event.candidate_task_id})${path}${status}${slots}${question} · display only`;
+      }
+      if (type.startsWith("transcript.")) return `${type}: ${event.text || ""}`;
+      if (event.question) return `${type}: ${event.question}`;
+      if (event.slots) return `${type} ${event.status || ""} · ${JSON.stringify(event.slots)}`;
+      if (event.message) return `${type}: ${event.message}`;
+      if (type === "models.ready") return "ASR and command models ready.";
+      if (type === "session.started") return "Live microphone session started.";
+      return type;
+    }
+    function appendSpeechEvent(event) {
+      const root = $("speechEvents");
+      const row = document.createElement("div");
+      row.className = "live-feed-row";
+      if (event.task_id !== undefined || event.candidate_task_id !== undefined) row.dataset.task = "true";
+      if (event.stop_detected) row.dataset.stop = "true";
+      row.textContent = `#${event.sequence || "—"} · ${speechEventText(event)}`;
+      root.append(row);
+      while (root.children.length > 35) root.firstElementChild.remove();
+      root.scrollTop = root.scrollHeight;
+    }
+    async function loadVoice() {
+      try {
+        const state = await api(`/api/voice?after=${voiceCursor}`);
+        $("speechStatus").textContent = state.error || state.status || "Unavailable";
+        for (const event of state.events || []) {
+          voiceCursor = Math.max(voiceCursor, Number(event.sequence) || 0);
+          if (event.type === "session.started") seenTextStops.clear();
+          let repeatedTextStop = false;
+          if (event.type?.startsWith("transcript.")) {
+            $("liveTranscript").textContent =
+              `${event.type === "transcript.final" ? "Final" : "Partial"}: ${event.text || ""}`;
+            if (event.type === "transcript.final" && $("transcript").value === autoTranscript) {
+              $("transcript").value = event.text || "";
+              autoTranscript = $("transcript").value;
+              transcriptMetadata = {source: "live_microphone", segment_id: event.segment_id};
+            }
+          }
+          if (event.stop_path === "text" && event.task_id === 0) {
+            const stopKey = `${event.stream_id ?? "live"}:${event.segment_id ?? event.text ?? ""}`;
+            repeatedTextStop = seenTextStops.has(stopKey);
+            seenTextStops.add(stopKey);
+            if (seenTextStops.size > 512) seenTextStops.delete(seenTextStops.values().next().value);
+          }
+          if (event.task_id !== undefined || event.candidate_task_id !== undefined) {
+            const taskName = event.task_name || event.candidate_task_name;
+            const taskId = event.task_id ?? event.candidate_task_id;
+            const state = event.task_name ? "recognized" : "candidate";
+            $("liveTask").textContent =
+              `${state} ${taskName} · Task ${taskId} · not executed`;
+          }
+          if (event.type !== "transcript.partial" || (event.stop_detected && !repeatedTextStop)) {
+            if (!repeatedTextStop) appendSpeechEvent(event);
+          }
+        }
+      } catch (error) {
+        $("speechStatus").textContent = `Unavailable: ${error.message}`;
       }
     }
     async function loadVideos() {
@@ -572,6 +759,8 @@
     }
     async function chooseVideo(id) {
       selectedVideo = id;
+      lastContextSecond = -1;
+      videoPumpActive = false;
       lastInspection = lastGuidance = null;
       renderPhaseKnowledge([]);
       ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -584,6 +773,7 @@
       updateClock();
       if (info.has_audio === false) $("audioStatus").title = "Try the full source video for ASR.";
       await updateContext();
+      await syncPlayback(true);
     }
     async function updateContext() {
       if (!selectedVideo) return;
@@ -597,19 +787,10 @@
     }
     async function inspectFrame() {
       if (busy || !selectedVideo) return;
-      setBusy(true, "Running CRF semantic segmentation on the selected frame…");
+      setBusy(true, "Queueing the current frame for SCOPE inference…");
       try {
-        const data = await api(`/api/inspect?id=${encodeURIComponent(selectedVideo)}&time_s=${currentVideoTime()}`);
-        lastInspection = data;
-        lastGuidance = null;
-        renderPhaseHistory([]);
-        renderPhaseKnowledge([]);
-        renderFlex(null, "Segmentation candidates are shown in the overlay. Run analysis for VLM guidance.");
-        renderScrub(null, "VLM suggestions have not been requested.");
-        renderLLM(null, "No VLM analysis for this frame.");
-        syncCanvas();
-        renderAnnotation(data.annotations || []);
-        setStatus(`Segmented ${data.detections.length} instances · ${data.target_candidates.length} image-point candidates`, "good");
+        await syncPlayback(true);
+        setStatus("Latest playback frame queued · SCOPE updates independently.", "good");
       } catch (error) {
         setStatus(error.message, "error");
       } finally {
@@ -659,13 +840,13 @@
           $("transcript").value = data.transcript;
           autoTranscript = data.transcript;
           transcriptMetadata = {
-            source: data.source || "CRF StreamingASR",
+            source: data.source || "EGSI StreamingASR",
             start_s: data.start_s,
             duration_s: data.duration_s,
             context_prompt_used: Boolean(data.context_prompt)
           };
           $("audioStatus").textContent = `${data.is_final === false ? "partial" : "transcribed"} ${data.context_prompt ? "with context" : "neutral"} · ${secondsText(data.start_s)} + ${data.duration_s}s`;
-          setStatus("Local CRF ASR complete; edit the transcript before requesting VLM guidance if needed.", "good");
+          setStatus("Local EGSI ASR complete; edit the transcript before requesting VLM guidance if needed.", "good");
         } else {
           $("audioStatus").textContent = "no speech recognized";
           setStatus("ASR returned no final transcript for this audio window.", "warn");
@@ -687,19 +868,44 @@
     video.addEventListener("loadedmetadata", () => {
       $("videoEmpty").style.display = "none";
       syncCanvas();
+      syncPlayback(true);
     });
     video.addEventListener("error", () => {
       $("videoEmpty").textContent = "Could not load this local MP4.";
       $("videoEmpty").style.display = "grid";
     });
-    video.addEventListener("seeked", () => { updateContext(); });
+    video.addEventListener("play", () => {
+      syncPlayback(false);
+      pumpVideoFrames();
+    });
+    video.addEventListener("pause", () => {
+      videoPumpActive = false;
+      syncPlayback(false);
+    });
+    video.addEventListener("seeking", () => { videoPumpActive = false; });
+    video.addEventListener("seeked", () => {
+      updateContext();
+      syncPlayback(true);
+      if (!video.paused) pumpVideoFrames();
+    });
+    video.addEventListener("ended", () => {
+      videoPumpActive = false;
+      syncPlayback(false);
+    });
     video.addEventListener("timeupdate", () => {
       updateClock();
       updateContext();
+      if (!video.requestVideoFrameCallback && !video.paused) syncPlayback(false);
     });
     window.addEventListener("resize", syncCanvas);
-    loadVideos().then(loadHealth).catch(error => setStatus(error.message, "error"));
+    loadVideos().then(() => {
+      loadHealth();
+      loadLiveState();
+      loadVoice();
+    }).catch(error => setStatus(error.message, "error"));
     setInterval(loadHealth, 7000);
+    setInterval(loadLiveState, 300);
+    setInterval(loadVoice, 350);
   </script>
 </body>
 </html>

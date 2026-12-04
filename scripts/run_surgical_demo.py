@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Start the local VLM service and the read-only EGSI replay UI."""
+"""Start the local VLM service and EGSI's read-only MP4/audio inference UI."""
 
 from __future__ import annotations
 
@@ -18,7 +18,9 @@ from urllib.request import Request, urlopen
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_VIDEO_ROOT = Path("/home/yuxuanzhang/Workspace/Datasets/002_S8a_videos")
 DEFAULT_ANNOTATIONS = Path("/home/yuxuanzhang/Workspace/Datasets/Gastro28")
-DEFAULT_CRF_ROOT = ROOT.parent / "CRF"
+DEFAULT_SCOPE_MODEL = ROOT / "models" / "scope" / "gastro28_yolo26m_seg.pt"
+DEFAULT_TEMPORAL_MODEL = ROOT / "models" / "scope" / "YOLO26m_CausalMSTCN_fold0.pt"
+DEFAULT_VOICE_CONFIG = ROOT / "config" / "voice.json"
 
 
 def _conda_base() -> Path:
@@ -116,11 +118,9 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         default=Path(os.environ.get("GASTRO28_ROOT", DEFAULT_ANNOTATIONS)),
     )
-    parser.add_argument(
-        "--crf-root",
-        type=Path,
-        default=Path(os.environ.get("CRF_ROOT", DEFAULT_CRF_ROOT)),
-    )
+    parser.add_argument("--scope-model", type=Path, default=DEFAULT_SCOPE_MODEL)
+    parser.add_argument("--temporal-model", type=Path, default=DEFAULT_TEMPORAL_MODEL)
+    parser.add_argument("--voice-config", type=Path, default=DEFAULT_VOICE_CONFIG)
     parser.add_argument("--model-id", default=os.environ.get("VLM_MODEL_ID", "Qwen/Qwen3.5-4B"))
     parser.add_argument("--model-name", default=os.environ.get("VLM_MODEL", "Qwen3.5-4B"))
     parser.add_argument("--vlm-port", type=int, default=int(os.environ.get("VLM_PORT", "8000")))
@@ -133,6 +133,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--vlm-gpu", default=os.environ.get("VLM_GPU", "1"))
     parser.add_argument("--scope-gpu", default=os.environ.get("SCOPE_GPU", "0"))
+    parser.add_argument("--voice-gpu", default=os.environ.get("VOICE_GPU"))
+    parser.add_argument("--voice-device", default=os.environ.get("VOICE_DEVICE"))
+    parser.add_argument("--microphone", default=os.environ.get("MICROPHONE"))
+    parser.add_argument("--asr-python", default=os.environ.get("ASR_PYTHON"))
+    parser.add_argument("--no-voice", action="store_true", help="disable live microphone ASR")
     parser.add_argument("--no-vlm-server", action="store_true", help="use an already-running loopback VLM")
     args = parser.parse_args(argv)
     if args.vlm_startup_timeout <= 0:
@@ -140,22 +145,44 @@ def main(argv: list[str] | None = None) -> int:
 
     video_root = args.video_root.expanduser().resolve()
     annotation_root = args.annotations.expanduser().resolve()
-    crf_root = args.crf_root.expanduser().resolve()
+    scope_model = args.scope_model.expanduser().resolve()
+    temporal_model = args.temporal_model.expanduser().resolve()
+    voice_config = args.voice_config.expanduser().resolve()
     if not video_root.is_dir():
         raise FileNotFoundError(f"Video root does not exist: {video_root}")
-    if not crf_root.is_dir():
-        raise FileNotFoundError(f"CRF repository does not exist: {crf_root}")
+    if not scope_model.is_file():
+        raise FileNotFoundError(
+            f"SCOPE segmentation checkpoint missing: {scope_model}. "
+            "Run scripts/prepare_models.py first."
+        )
+    if not temporal_model.is_file():
+        raise FileNotFoundError(
+            f"SCOPE temporal checkpoint missing: {temporal_model}. "
+            "Run scripts/prepare_models.py first."
+        )
+    if not voice_config.is_file():
+        raise FileNotFoundError(f"Voice configuration missing: {voice_config}")
 
     base = _conda_base()
     vlm_python = _env_python(base, "vlm")
     scope_python = _env_python(base, "scope")
-    asr_override = os.environ.get("ASR_PYTHON")
     asr_python = (
-        Path(asr_override).expanduser().resolve()
-        if asr_override
-        else _env_python(base, "crf")
+        Path(args.asr_python).expanduser().resolve()
+        if args.asr_python
+        else scope_python
     )
     vlm_base_url = f"http://127.0.0.1:{args.vlm_port}/v1"
+    visible_gpus = [str(args.scope_gpu)]
+    voice_device = args.voice_device
+    if args.voice_gpu is not None:
+        if str(args.voice_gpu) not in visible_gpus:
+            visible_gpus.append(str(args.voice_gpu))
+        if voice_device is None:
+            voice_device = (
+                "cuda:0"
+                if str(args.voice_gpu) == str(args.scope_gpu)
+                else f"cuda:{visible_gpus.index(str(args.voice_gpu))}"
+            )
     vlm_process = None
 
     if not args.no_vlm_server:
@@ -201,8 +228,7 @@ def main(argv: list[str] | None = None) -> int:
     web_env = os.environ.copy()
     web_env.update(
         {
-            "CUDA_VISIBLE_DEVICES": str(args.scope_gpu),
-            "CRF_ROOT": str(crf_root),
+            "CUDA_VISIBLE_DEVICES": ",".join(visible_gpus),
             "ASR_PYTHON": str(asr_python),
             "VLM_BASE_URL": vlm_base_url,
             "VLM_MODEL": args.model_name,
@@ -210,12 +236,14 @@ def main(argv: list[str] | None = None) -> int:
             "PYTHONPATH": os.pathsep.join(
                 [
                     str(ROOT / "src"),
-                    str(crf_root / "src"),
+                    str(ROOT / "vendor" / "streamingcommand_sdk" / "src"),
                     os.environ.get("PYTHONPATH", ""),
                 ]
             ).rstrip(os.pathsep),
         }
     )
+    if voice_device:
+        web_env["VOICE_DEVICE"] = voice_device
     web_command = [
         str(scope_python),
         "-m",
@@ -228,11 +256,23 @@ def main(argv: list[str] | None = None) -> int:
         str(video_root),
         "--annotations",
         str(annotation_root),
-        "--crf-root",
-        str(crf_root),
         "--knowledge-root",
         str(ROOT / "knowledge"),
+        "--scope-model",
+        str(scope_model),
+        "--temporal-model",
+        str(temporal_model),
+        "--voice-config",
+        str(voice_config),
+        "--asr-python",
+        str(asr_python),
     ]
+    if args.microphone:
+        web_command.extend(["--microphone", args.microphone])
+    if voice_device:
+        web_command.extend(["--voice-device", voice_device])
+    if args.no_voice:
+        web_command.append("--no-voice")
     web_process = None
     try:
         print(
@@ -250,7 +290,7 @@ def main(argv: list[str] | None = None) -> int:
         web_process = subprocess.Popen(web_command, env=web_env)
         print(
             f"Open http://127.0.0.1:{args.web_port} · local video replay only · "
-            "no robot-control endpoint",
+            "live microphone inference · no robot-control endpoint",
             flush=True,
         )
         return web_process.wait()

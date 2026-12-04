@@ -1,0 +1,144 @@
+{
+  "cache_dir": "../models/llm",
+  "parallel_start": true,
+  "asr": {
+    "num_workers": 4,
+    "backend": "native",
+    "device": "auto",
+    "profile": "v25-compact-lora"
+  },
+  "command": {
+    "num_workers": 4,
+    "model": "clarification-calibrated",
+    "device": "auto",
+    "recognition_logic": "original",
+    "candidates": {
+      "I": [
+        "track",
+        "bend",
+        "self rotate",
+        "stop",
+        "bird view",
+        "reset",
+        "move",
+        "clean lens",
+        "zoom in",
+        "zoom out",
+        "spray water",
+        "spray air"
+      ],
+      "T": [
+        "liver",
+        "pancreas",
+        "stomach",
+        "organ",
+        "all",
+        "ligasure",
+        "straight grasper",
+        "duodenal stump",
+        "grasper",
+        "gallbladder",
+        "curved grasper",
+        "instrument",
+        "knife",
+        "none",
+        "scissor",
+        "harmonic scalpel",
+        "person",
+        "bottle",
+        "cup",
+        "banana",
+        "chair",
+        "common hepatic artery",
+        "proper hepatic artery",
+        "gastroduodenal artery",
+        "left gastric artery",
+        "right gastric artery",
+        "left gastric vein",
+        "right gastric vein",
+        "irrigation tube",
+        "stapler",
+        "hem-o-lok",
+        "gauze",
+        "endoscopic scissor",
+        "needle holder",
+        "needle",
+        "suture",
+        "falciform ligament",
+        "hemoloc applier",
+        "blood pool"
+      ],
+      "P": [
+        "forward",
+        "left",
+        "up",
+        "backward",
+        "right",
+        "none",
+        "down"
+      ]
+    },
+    "use_cuda_graphs": false,
+    "acoustic_stop": true,
+    "acoustic_stop_backend": "zipformer"
+  },
+  "models": {
+    "asr": {
+      "source": "huggingface",
+      "url": "https://huggingface.co/humoiww/PhonoCommand-ASR",
+      "revision": "ff8daaafd4a7fd4b396c2ffcab8da230d3c17a4f"
+    },
+    "asr-base": {
+      "source": "huggingface",
+      "url": "https://huggingface.co/Qwen/Qwen3-ASR-1.7B",
+      "revision": "7278e1e70fe206f11671096ffdd38061171dd6e5"
+    },
+    "language": {
+      "source": "huggingface",
+      "url": "https://huggingface.co/FunAudioLLM/SenseVoiceSmall",
+      "revision": "3847d57b6bdf2dd8875cb1508d2af43d80a16bf7"
+    },
+    "speech": {
+      "source": "huggingface",
+      "url": "https://huggingface.co/humoiww/PhonoCommand-ASR",
+      "revision": "ff8daaafd4a7fd4b396c2ffcab8da230d3c17a4f",
+      "subfolder": "silero_vad"
+    },
+    "llm-base": {
+      "source": "huggingface",
+      "url": "https://huggingface.co/Qwen/Qwen3.5-0.8B",
+      "revision": "2fc06364715b967f1860aea9cf38778875588b17"
+    },
+    "asr-lora": {
+      "source": "huggingface",
+      "url": "https://huggingface.co/humoiww/PhonoCommand-ASR",
+      "revision": "a306e206577dbf074e745974478b277999658eba",
+      "subfolder": "releases/20261130-v25/asr-lora"
+    },
+    "asr-yue-assets": {
+      "source": "huggingface",
+      "url": "https://huggingface.co/humoiww/PhonoCommand-ASR",
+      "revision": "56d26ecd59198d7a932c44fbf776465e10d6749a",
+      "subfolder": "releases/20261130-v25/asr-yue-assets"
+    },
+    "clarification-calibrated": {
+      "source": "huggingface",
+      "url": "https://huggingface.co/humoiww/PhonoCommand-LLM-0.8B",
+      "revision": "ea54076e5c0c4057f9e2b33eb7fbc02ac499284b",
+      "subfolder": "releases/20261130-v25/clarification-calibrated",
+      "expected_step": 336
+    },
+    "acoustic-stop": {
+      "source": "huggingface",
+      "url": "https://huggingface.co/humoiww/PhonoCommand-Stop-KWS",
+      "revision": "261a0fcdce6c572eed73aa7c3a11f8f07d20f534",
+      "subfolder": "releases/20261130-v25/timing-blend-25",
+      "variant": "timing-blend-25"
+    }
+  },
+  "recording": {
+    "events": true,
+    "enabled": true,
+    "root_dir": "../logs/voice/archives"
+  }
+}
